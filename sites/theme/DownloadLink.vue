@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { useData } from 'vitepress';
 import { fetchCatalog, INDEX_ROUTES, downloadPlatformGroups } from '../downloads/catalog.mjs';
 import BrandIcon from './BrandIcon.vue';
 import windowsIcon from '../studio/assets/os/windows.svg';
@@ -28,6 +29,9 @@ const products = [
     description: 'Mac 通用版同时支持 Apple 芯片与 Intel。'
   }
 ];
+// Each site offers only its own manager set (星芒站 on docs-new, 历史站 on
+// docs-sub): the page checks the mirrored index against its own site.
+const { theme } = useData();
 const picker = ref(),
   activeSelection = ref(null),
   catalogs = ref(Object.fromEntries(products.map((product) => [product.id, { status: 'idle', items: [] }]))),
@@ -41,7 +45,7 @@ async function load(product) {
   controllers.set(product, controller);
   catalogs.value[product] = { status: 'loading', items: [] };
   try {
-    const items = await fetchCatalog(product, { fetchImpl: fetch, signal: controller.signal });
+    const items = await fetchCatalog(product, { fetchImpl: fetch, signal: controller.signal, site: theme.value.studio?.site?.id });
     if (!disposed && controllers.get(product) === controller) catalogs.value[product] = { status: 'ready', items };
   } catch {
     if (!disposed && controllers.get(product) === controller) catalogs.value[product] = { status: 'error', items: [] };

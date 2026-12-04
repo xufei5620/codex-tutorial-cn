@@ -9,6 +9,35 @@ const INDEX_KEYS = Object.freeze({
   chatgpt: 'chatgpt/latest.json',
   claude: 'xingmang/offline/claude/latest.json'
 })
+// From 0.2.27 the manager ships one set per site (星芒站 / 历史站). The two sets
+// use the same file names, so each has its own COS directory and index, written
+// by the manager repository's publish-release (cos-sync / cos-sync-api).
+export const MANAGER_SOURCES = Object.freeze({
+  xm: Object.freeze({ indexKey: INDEX_KEYS.manager, releasePrefix: 'xingmang/releases' }),
+  api: Object.freeze({ indexKey: 'xingmang/api/latest.json', releasePrefix: 'xingmang/api/releases' })
+})
+// Builds before this version log in to both kinds of account; from it on each
+// set accepts only its own site's account (yoyo 2026-12-04: the two sites and
+// their sets stay completely separate).
+export const MANAGER_SPLIT_VERSION = '0.2.27'
+// What each site may offer, in order of preference. docs-new only ever offers
+// the 星芒站 set. docs-sub offers the 历史站 set; until that set is first
+// published it keeps offering 星芒站 builds older than the split, which still
+// log in to history accounts, so customers are never left without a download.
+const SITE_MANAGER_RULES = Object.freeze({
+  newapi: Object.freeze([Object.freeze({ source: 'xm' })]),
+  sub2api: Object.freeze([Object.freeze({ source: 'api' }), Object.freeze({ source: 'xm', before: MANAGER_SPLIT_VERSION })])
+})
+
+function managerRules({ site, source } = {}) {
+  if (source !== undefined) {
+    if (typeof source !== 'string' || !Object.hasOwn(MANAGER_SOURCES, source)) throw new Error('星芒安装包来源无效')
+    return [{ source }]
+  }
+  if (site === undefined) return SITE_MANAGER_RULES.newapi
+  if (typeof site !== 'string' || !Object.hasOwn(SITE_MANAGER_RULES, site)) throw new Error('教程站点无效')
+  return SITE_MANAGER_RULES[site]
+}
 const MAX_INDEX_BYTES = 256 * 1024
 const TIMEOUT_MS = 10000
 const DOWNLOAD_SYSTEMS = Object.freeze([
@@ -301,18 +330,19 @@ function managerFileName(version, platform) {
   return `xingmang-ai-manager_${version}_${platform.architecture === 'x64' ? 'amd64' : 'arm64'}.deb`
 }
 
-function managerItem(entry, indexVersion) {
+function managerItem(entry, indexVersion, rule) {
   const platform = MANAGER_PLATFORMS.find((item) => item.platform === entry.platform && item.architecture === entry.architecture)
   if (
     !platform ||
     !managerVersion(entry.version) ||
     compareManagerVersions(entry.version, indexVersion) > 0 ||
+    (rule.before !== undefined && compareManagerVersions(entry.version, rule.before) >= 0) ||
     entry.fileName !== managerFileName(entry.version, platform)
   )
     throw new Error('星芒安装包系统或版本无效')
   validateArtifact(
     { ...entry, bytes: entry.size, contentType: entry.type },
-    `xingmang/releases/${entry.version}/${entry.fileName}`,
+    `${MANAGER_SOURCES[rule.source].releasePrefix}/${entry.version}/${entry.fileName}`,
     platform.contentType,
     1024 * 1024 * 1024
   )
@@ -327,7 +357,22 @@ function managerItem(entry, indexVersion) {
   }
 }
 
-export function validateManagerIndex(value) {
+// An index must come entirely from one source the site allows; a site's later
+// rules are only tried when the earlier ones reject the index as a whole.
+export function validateManagerIndex(value, options = {}) {
+  const rules = managerRules(options)
+  let failure
+  for (const rule of rules) {
+    try {
+      return managerIndexItems(value, rule)
+    } catch (error) {
+      failure ??= error
+    }
+  }
+  throw failure
+}
+
+function managerIndexItems(value, rule) {
   if (
     !isObject(value) ||
     value.schemaVersion !== 1 ||
@@ -343,18 +388,31 @@ export function validateManagerIndex(value) {
     if (!isObject(entry)) throw new Error('星芒安装包条目无效')
     // Update archives, block maps and updater manifests are not installers.
     if (entry.kind !== 'installer') continue
-    const item = managerItem(entry, value.version)
+    const item = managerItem(entry, value.version, rule)
     if (items.has(item.id)) throw new Error('星芒安装包系统或版本无效')
     items.set(item.id, item)
   }
-  managerHistoryItems(value)
+  historyItems(value, rule)
   return MANAGER_PLATFORMS.flatMap((platform) => (items.has(platform.id) ? [items.get(platform.id)] : []))
 }
 
 // The release sync keeps the installers of up to three older versions in
 // history. They are validated as strictly as current files, but published only
 // when the current version of a platform is withdrawn (see withdrawal.mjs).
-export function managerHistoryItems(value) {
+export function managerHistoryItems(value, options = {}) {
+  validateManagerIndex(value, options)
+  // The rule that accepted the index also governs its history.
+  const rules = managerRules(options)
+  for (const rule of rules) {
+    try {
+      managerIndexItems(value, rule)
+      return historyItems(value, rule)
+    } catch {}
+  }
+  return []
+}
+
+function historyItems(value, rule) {
   if (value.history === undefined) return []
   if (!Array.isArray(value.history) || value.history.length > 24 || (value.history.length && !managerVersion(value.version)))
     throw new Error('星芒历史安装包清单无效')
@@ -363,7 +421,7 @@ export function managerHistoryItems(value) {
   for (const entry of value.history) {
     if (!isObject(entry)) throw new Error('星芒历史安装包条目无效')
     if (entry.kind !== 'installer') continue
-    const item = managerItem(entry, value.version)
+    const item = managerItem(entry, value.version, rule)
     if (compareManagerVersions(item.version, value.version) >= 0 || seen.has(item.fileName)) throw new Error('星芒历史安装包版本无效')
     seen.add(item.fileName)
     items.push(item)
@@ -507,9 +565,9 @@ export function validateClaudeIndex(value) {
   return CLAUDE_PLATFORMS.flatMap((platform) => (items.has(platform.id) ? [items.get(platform.id)] : []))
 }
 
-function validateIndex(product, value) {
+function validateIndex(product, value, options = {}) {
   if (!Object.hasOwn(INDEX_ROUTES, product)) throw new Error('安装包类型无效')
-  if (product === 'manager') return validateManagerIndex(value)
+  if (product === 'manager') return validateManagerIndex(value, options)
   if (product === 'chatgpt') return validateChatgptIndex(value)
   return validateClaudeIndex(value)
 }
@@ -566,7 +624,9 @@ async function readJsonResponse(response, signal) {
 
 // Both browser requests and the Pages Function use this reader. The upstream
 // option chooses only a fixed key; it never accepts a user supplied proxy URL.
-export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, upstream = false } = {}) {
+// Upstream manager reads name their source (星芒站 xm by default, 历史站 api);
+// same-origin reads name the site whose mirrored index they are.
+export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, upstream = false, site, source } = {}) {
   let controller,
     timer,
     attached = false
@@ -578,6 +638,14 @@ export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, ups
   }
   try {
     if (!Object.hasOwn(INDEX_ROUTES, product)) throw failureError('安装包类型无效', 'init', 'product')
+    const validation = upstream ? { source: product === 'manager' && source === undefined ? 'xm' : source } : { site }
+    if (product === 'manager') {
+      try {
+        managerRules(validation)
+      } catch {
+        throw failureError('安装包类型无效', 'init', 'product')
+      }
+    } else if (source !== undefined) throw failureError('安装包类型无效', 'init', 'product')
     controller = new AbortController()
     if (signal?.aborted) cancelled()
     else if (signal) {
@@ -585,7 +653,8 @@ export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, ups
       attached = true
     }
     timer = setTimeout(() => controller.abort(failureError('安装包清单读取超时，请稍后重试', stage, 'timeout', upstreamStatus)), TIMEOUT_MS)
-    const url = upstream ? `${COS_ROOT}/${INDEX_KEYS[product]}` : INDEX_ROUTES[product]
+    const key = product === 'manager' && upstream ? MANAGER_SOURCES[validation.source].indexKey : INDEX_KEYS[product]
+    const url = upstream ? `${COS_ROOT}/${key}` : INDEX_ROUTES[product]
     if (controller.signal.aborted) throw controller.signal.reason
     // RequestInit.cache requires a compatibility flag in older Workers.
     // A standard HTTP header keeps the shared browser/edge reader portable.
@@ -623,7 +692,7 @@ export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, ups
     const value = await readJsonResponse(response, controller.signal)
     stage = 'schema'
     code = 'invalid-schema'
-    validateIndex(product, value)
+    validateIndex(product, value, validation)
     return value
   } catch (error) {
     if (controller?.signal.aborted) throw capturedFailure(controller.signal.reason, stage, code, upstreamStatus)
@@ -640,15 +709,17 @@ export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, ups
 
 export async function fetchCatalog(product, options = {}) {
   const value = await loadCatalogIndex(product, options)
-  return value === null ? [] : validateIndex(product, value).filter(isDownloadPlatform)
+  return value === null ? [] : validateIndex(product, value, { site: options.site }).filter(isDownloadPlatform)
 }
 
 // Keep account-independent index responses small and remove source internals
 // and updater-only artifacts before they are exposed by the public function.
-export function projectPublicIndex(product, value) {
+// options names the site the index is published on, or the source it was read
+// from; without either a manager index must be a 星芒站 one.
+export function projectPublicIndex(product, value, options = {}) {
   // Historical source indexes and cached snapshots can still contain Linux.
   // Validate them fully, then publish only the systems offered by this page.
-  const items = validateIndex(product, value).filter(isDownloadPlatform)
+  const items = validateIndex(product, value, options).filter(isDownloadPlatform)
   if (product === 'manager')
     return {
       schemaVersion: 1,

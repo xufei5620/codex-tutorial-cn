@@ -42,6 +42,8 @@ jobs:
         run: npm run build
       - name: Check each site keeps its own customer-service contact
         run: node tools/check-contacts.mjs
+      - name: Check neither site mentions the other
+        run: node tools/check-site-isolation.mjs
       - name: Compile download index Functions without deploying
         env:
           WRANGLER_SEND_METRICS: 'false'

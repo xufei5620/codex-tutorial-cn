@@ -44,6 +44,11 @@ function prepare(options) {
     fetchImpl: async (url, init) => (url === SERVICE_STATUS_URL ? json({ badVersions: ['0.2.10'] }) : options.fetchImpl(url, init))
   })
 }
+// Each site keeps its own cache; the Codex and Claude indexes are the same on
+// both, so these cases seed both sites with the same previous state.
+function bothSites(indexes) {
+  return { newapi: indexes, sub2api: indexes }
+}
 function chatgptFixture(version = '26.930.2377.0') {
   function artifact(fileName, bytes, verification, contentType) {
     const key = `chatgpt/windows-x64/${version}/${fileName}`
@@ -76,7 +81,7 @@ function twoWindowsFixture(version = '26.930.2377.0') {
   value.platforms['windows-arm64'] = arm
   return value
 }
-test('mirror reads only three fixed anonymous COS indexes and strips source internals', async () => {
+test('mirror reads only four fixed anonymous COS indexes and strips source internals', async () => {
   const urls = []
   const entries = await prepare({
     fetchImpl: async (url, options) => {
@@ -90,15 +95,26 @@ test('mirror reads only three fixed anonymous COS indexes and strips source inte
   })
   assert.deepEqual(
     new Set(urls),
-    new Set(['xingmang/latest.json', 'chatgpt/latest.json', 'xingmang/offline/claude/latest.json'].map((key) => COS_ROOT + '/' + key))
+    new Set(
+      ['xingmang/latest.json', 'xingmang/api/latest.json', 'chatgpt/latest.json', 'xingmang/offline/claude/latest.json'].map(
+        (key) => COS_ROOT + '/' + key
+      )
+    )
   )
   assert.equal(validateManagerIndex(JSON.parse(entries[0].json)).length, 1)
   assert.deepEqual(validateChatgptIndex(JSON.parse(entries[1].json)), [])
   assert.deepEqual(validateClaudeIndex(JSON.parse(entries[2].json)), [])
   assert.equal(entries[0].json.includes('must-not-project'), false)
   assert.deepEqual(
-    entries.map((entry) => entry.pending),
-    [false, true, true]
+    entries.map((entry) => [entry.site, entry.product, entry.pending]),
+    [
+      ['newapi', 'manager', false],
+      ['newapi', 'chatgpt', true],
+      ['newapi', 'claude', true],
+      ['sub2api', 'manager', false],
+      ['sub2api', 'chatgpt', true],
+      ['sub2api', 'claude', true]
+    ]
   )
 })
 test('missing products become empty valid indexes without guessed URLs', async () => {
@@ -109,19 +125,20 @@ test('missing products become empty valid indexes without guessed URLs', async (
   )
   assert.deepEqual(
     entries.map((entry) => entry.route),
-    Object.values(INDEX_ROUTES)
+    [...Object.values(INDEX_ROUTES), ...Object.values(INDEX_ROUTES)]
   )
 })
 test('a verified baseline restores only ChatGPT packages when its upstream index is missing', async () => {
   const entries = await prepare({ chatgptBaseline: chatgptFixture(), fetchImpl: async () => new Response(null, { status: 404 }) })
   assert.deepEqual(
     entries.map((entry) => entry.pending),
-    [true, false, true]
+    [true, false, true, true, false, true]
   )
   assert.deepEqual(
     entries.map((entry) => entry.verifiedBaseline),
-    [false, true, false]
+    [false, true, false, false, true, false]
   )
+  assert.equal(entries[4].json, entries[1].json)
   const items = validateChatgptIndex(JSON.parse(entries[1].json))
   assert.deepEqual(
     items.map((item) => [item.id, item.version]),
@@ -148,7 +165,7 @@ test('an already published baseline stays intact while the first nonempty source
     upstream = chatgptFixture('26.930.3930.0')
   const original = structuredClone(upstream)
   const fetchImpl = async (url) => (url.endsWith('/chatgpt/latest.json') ? json(upstream) : new Response(null, { status: 404 }))
-  const entries = await prepare({ chatgptBaseline: baseline, previousIndexes: { chatgpt: baseline }, fetchImpl })
+  const entries = await prepare({ chatgptBaseline: baseline, previousIndexes: bothSites({ chatgpt: baseline }), fetchImpl })
   assert.equal(entries[1].verifiedBaseline, true)
   assert.equal(entries[1].pending, false)
   assert.deepEqual(validateChatgptIndex(JSON.parse(entries[1].json)), validateChatgptIndex(baseline))
@@ -167,7 +184,7 @@ test('an already published baseline stays intact while the first nonempty source
       verification: 'official-https-sha256'
     }
   }
-  const sameCount = await prepare({ chatgptBaseline: baseline, previousIndexes: { chatgpt: baseline }, fetchImpl })
+  const sameCount = await prepare({ chatgptBaseline: baseline, previousIndexes: bothSites({ chatgpt: baseline }), fetchImpl })
   assert.equal(Object.keys(upstream.platforms).length, Object.keys(baseline.platforms).length)
   assert.equal(sameCount[1].verifiedBaseline, true)
   assert.deepEqual(validateChatgptIndex(JSON.parse(sameCount[1].json)), validateChatgptIndex(baseline))
@@ -177,7 +194,7 @@ test('the first source covering all baseline platforms replaces the whole baseli
     upstream = twoWindowsFixture('26.930.3930.0')
   const entries = await prepare({
     chatgptBaseline: baseline,
-    previousIndexes: { chatgpt: baseline },
+    previousIndexes: bothSites({ chatgpt: baseline }),
     fetchImpl: async (url) => (url.endsWith('/chatgpt/latest.json') ? json(upstream) : new Response(null, { status: 404 }))
   })
   assert.equal(entries[1].verifiedBaseline, false)
@@ -193,7 +210,7 @@ test('an explicitly empty valid source clears an already published baseline', as
     upstream = { schemaVersion: 1, product: 'chatgpt', platforms: {} }
   const entries = await prepare({
     chatgptBaseline: baseline,
-    previousIndexes: { chatgpt: baseline },
+    previousIndexes: bothSites({ chatgpt: baseline }),
     fetchImpl: async (url) => (url.endsWith('/chatgpt/latest.json') ? json(upstream) : new Response(null, { status: 404 }))
   })
   assert.equal(entries[1].verifiedBaseline, false)
@@ -204,7 +221,11 @@ test('partial sources remain authoritative without baseline history or after swi
   const baseline = twoWindowsFixture(),
     upstream = chatgptFixture('26.930.3930.0')
   const switched = twoWindowsFixture('26.930.3930.0')
-  for (const previousIndexes of [{}, { chatgpt: { schemaVersion: 1, product: 'chatgpt', platforms: {} } }, { chatgpt: switched }]) {
+  for (const previousIndexes of [
+    {},
+    bothSites({ chatgpt: { schemaVersion: 1, product: 'chatgpt', platforms: {} } }),
+    bothSites({ chatgpt: switched })
+  ]) {
     const entries = await prepare({
       chatgptBaseline: baseline,
       previousIndexes,
@@ -216,7 +237,7 @@ test('partial sources remain authoritative without baseline history or after swi
   await assert.rejects(
     prepare({
       chatgptBaseline: baseline,
-      previousIndexes: { chatgpt: switched },
+      previousIndexes: bothSites({ chatgpt: switched }),
       fetchImpl: async () => new Response(null, { status: 404 })
     }),
     /保留现有镜像/
@@ -244,7 +265,7 @@ test('the baseline can be redeployed but cannot replace a different previously p
   const baseline = chatgptFixture(),
     fetchImpl = async () => new Response(null, { status: 404 })
   for (const previous of [baseline, { schemaVersion: 1, product: 'chatgpt', platforms: {} }]) {
-    const entries = await prepare({ chatgptBaseline: baseline, previousIndexes: { chatgpt: previous }, fetchImpl })
+    const entries = await prepare({ chatgptBaseline: baseline, previousIndexes: bothSites({ chatgpt: previous }), fetchImpl })
     assert.equal(entries[1].verifiedBaseline, true)
   }
   const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-baseline-cache-'))
@@ -253,12 +274,12 @@ test('the baseline can be redeployed but cannot replace a different previously p
   const previousIndexes = await readMirrorState({ cacheDir })
   assert.equal((await prepare({ chatgptBaseline: baseline, previousIndexes, fetchImpl }))[1].verifiedBaseline, true)
   await assert.rejects(
-    prepare({ chatgptBaseline: baseline, previousIndexes: { chatgpt: chatgptFixture('26.930.3930.0') }, fetchImpl }),
+    prepare({ chatgptBaseline: baseline, previousIndexes: bothSites({ chatgpt: chatgptFixture('26.930.3930.0') }), fetchImpl }),
     /保留现有镜像/
   )
   const changed = structuredClone(baseline)
   changed.platforms['windows-x64'].artifact.sha256 = 'c'.repeat(64)
-  await assert.rejects(prepare({ chatgptBaseline: baseline, previousIndexes: { chatgpt: changed }, fetchImpl }), /保留现有镜像/)
+  await assert.rejects(prepare({ chatgptBaseline: baseline, previousIndexes: bothSites({ chatgpt: changed }), fetchImpl }), /保留现有镜像/)
 })
 test('a malformed or empty baseline fails validation before fetching', async () => {
   const missingLicense = chatgptFixture()
@@ -299,9 +320,13 @@ test('the historical baseline exposes only its four Windows and macOS packages w
 test('seven-platform cached baselines migrate without requiring Linux before the first Windows and Mac source switch', async () => {
   const baseline = JSON.parse(await fs.readFile(new URL('./chatgpt-verified-baseline.json', import.meta.url), 'utf8'))
   const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-win-mac-migration-'))
-  await fs.writeFile(path.join(cacheDir, 'chatgpt.json'), JSON.stringify(baseline))
+  for (const site of ['newapi', 'sub2api']) {
+    await fs.mkdir(path.join(cacheDir, site))
+    await fs.writeFile(path.join(cacheDir, site, 'chatgpt.json'), JSON.stringify(baseline))
+  }
   const previousIndexes = await readMirrorState({ cacheDir })
-  assert.deepEqual(Object.keys(previousIndexes.chatgpt.platforms), ['windows-x64', 'windows-arm64', 'macos-arm64', 'macos-x64'])
+  for (const site of ['newapi', 'sub2api'])
+    assert.deepEqual(Object.keys(previousIndexes[site].chatgpt.platforms), ['windows-x64', 'windows-arm64', 'macos-arm64', 'macos-x64'])
   const missing = await prepare({
     chatgptBaseline: baseline,
     previousIndexes,
@@ -365,16 +390,19 @@ test('all mirror entries are validated before writing either site', async () => 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-index-mirror-'))
   const entries = await prepare({ fetchImpl: async () => new Response(null, { status: 404 }) })
   await writeMirror(entries, { root })
-  for (const site of ['newapi', 'sub2api'])
-    for (const entry of entries) {
-      assert.equal(await fs.readFile(path.join(root, site, 'public', entry.route), 'utf8'), entry.json)
-    }
+  for (const entry of entries) {
+    assert.equal(await fs.readFile(path.join(root, entry.site, 'public', entry.route), 'utf8'), entry.json)
+  }
   const malformed = entries.map((entry) => ({ ...entry }))
   malformed[2].route = '/../../unrelated.json'
   await assert.rejects(writeMirror(malformed, { root }))
-  await assert.rejects(writeMirror(entries.slice(0, 2), { root }))
-  for (const site of ['newapi', 'sub2api'])
-    for (const entry of entries) assert.equal(await fs.readFile(path.join(root, site, 'public', entry.route), 'utf8'), entry.json)
+  await assert.rejects(writeMirror(entries.slice(0, 3), { root }))
+  const sameSite = entries.map((entry) => ({ ...entry, site: 'newapi' }))
+  await assert.rejects(writeMirror(sameSite, { root }))
+  const outside = entries.map((entry) => ({ ...entry }))
+  outside[3].site = '../outside'
+  await assert.rejects(writeMirror(outside, { root }))
+  for (const entry of entries) assert.equal(await fs.readFile(path.join(root, entry.site, 'public', entry.route), 'utf8'), entry.json)
 })
 test('a previously valid installer index disappearing cannot deploy an empty replacement', async () => {
   const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-index-cache-'))
@@ -384,7 +412,8 @@ test('a previously valid installer index disappearing cannot deploy an empty rep
   await saveMirrorState(entries, { cacheDir })
   const previousIndexes = await readMirrorState({ cacheDir })
   await assert.rejects(prepare({ previousIndexes, fetchImpl: async () => new Response(null, { status: 404 }) }), /保留现有镜像/)
-  assert.equal(validateManagerIndex((await readMirrorState({ cacheDir })).manager).length, 1)
+  for (const site of ['newapi', 'sub2api'])
+    assert.equal(validateManagerIndex((await readMirrorState({ cacheDir }))[site].manager, { site }).length, 1)
 })
 test('previous pending products may remain empty while corrupt cache data fails closed', async () => {
   const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-index-cache-empty-'))
@@ -396,16 +425,20 @@ test('previous pending products may remain empty while corrupt cache data fails 
     (await prepare({ previousIndexes, fetchImpl: async () => new Response(null, { status: 404 }) })).every((entry) => entry.pending),
     true
   )
-  await fs.writeFile(path.join(cacheDir, 'manager.json'), '{broken')
+  await fs.writeFile(path.join(cacheDir, 'sub2api', 'manager.json'), '{broken')
   await assert.rejects(readMirrorState({ cacheDir }))
 })
 test('cached files cannot bypass path, size or schema validation', async () => {
   const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-index-cache-bounds-'))
-  await fs.writeFile(path.join(cacheDir, 'manager.json'), ' '.repeat(262145))
+  await fs.mkdir(path.join(cacheDir, 'newapi'))
+  await fs.writeFile(path.join(cacheDir, 'newapi', 'manager.json'), ' '.repeat(262145))
   await assert.rejects(readMirrorState({ cacheDir }))
-  await fs.writeFile(path.join(cacheDir, 'manager.json'), JSON.stringify({ schemaVersion: 2, product: 'xingmang-ai-manager', files: [] }))
+  await fs.writeFile(
+    path.join(cacheDir, 'newapi', 'manager.json'),
+    JSON.stringify({ schemaVersion: 2, product: 'xingmang-ai-manager', files: [] })
+  )
   await assert.rejects(readMirrorState({ cacheDir }))
-  await assert.rejects(saveMirrorState([{ product: '../../../outside', route: '/bad', json: '{}' }], { cacheDir }))
+  await assert.rejects(saveMirrorState([{ site: 'newapi', product: '../../../outside', route: '/bad', json: '{}' }], { cacheDir }))
 })
 test('existing deploy workflow restores the guard before mirroring and deploys only afterward', async () => {
   const workflow = await fs.readFile(new URL('../../.github/workflows/sites.yml', import.meta.url), 'utf8')
@@ -420,4 +453,7 @@ test('existing deploy workflow restores the guard before mirroring and deploys o
   assert.ok(restore >= 0 && restore < mirror && mirror < save && save < build && build < deploy)
   assert.equal(workflow.includes('continue-on-error'), false)
   assert.equal((workflow.match(/github\.run_attempt/g) || []).length, 2)
+  // The cache holds one folder per site; an older single-site cache is not restored.
+  assert.equal((workflow.match(/cos-index-mirror-v2-/g) || []).length, 3)
+  assert.equal(workflow.includes('cos-index-mirror-v1-'), false)
 })

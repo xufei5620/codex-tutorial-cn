@@ -4,6 +4,10 @@ import { compareManagerVersions, managerHistoryItems, validateManagerIndex } fro
 // workflows write, and the file 0.2.10+ clients read before every update. A
 // fixed constant: the build never takes this address from outside.
 export const SERVICE_STATUS_URL = 'https://updatesnew.shenfengwl.fun/xingmang-manager/service-status.json'
+// The 历史站 set (0.2.27+) has its own update directory and its own list:
+// withdrawals, rollout and the minimum version are set per set.
+export const API_SERVICE_STATUS_URL = 'https://updatesnew.shenfengwl.fun/xingmang-manager-api/service-status.json'
+const SERVICE_STATUS_URLS = Object.freeze({ xm: SERVICE_STATUS_URL, api: API_SERVICE_STATUS_URL })
 const MAX_STATUS_BYTES = 16 * 1024
 const TIMEOUT_MS = 10000
 const MAX_BAD_VERSIONS = 100
@@ -99,8 +103,12 @@ async function readBoundedText(response, signal) {
 
 // Fails on every problem, a 404 included: the file has been written by both
 // workflows since it was created, so a missing file means a wrong or moved
-// address. The caller then keeps the deployed pages instead of guessing.
-export async function loadWithdrawalStatus({ fetchImpl = fetch, signal } = {}) {
+// address. The caller then keeps the deployed pages instead of guessing. The
+// 历史站 list is written by the first release that ships that set, before its
+// installers reach COS, so it is only read once that set's index exists.
+export async function loadWithdrawalStatus({ fetchImpl = fetch, signal, source = 'xm' } = {}) {
+  if (typeof source !== 'string' || !Object.hasOwn(SERVICE_STATUS_URLS, source)) throw failure('撤回名单来源无效', 'invalid-content')
+  const statusUrl = SERVICE_STATUS_URLS[source]
   const controller = new AbortController()
   function cancelled() {
     controller.abort(failure('撤回名单读取已取消', 'fetch-failed'))
@@ -111,7 +119,7 @@ export async function loadWithdrawalStatus({ fetchImpl = fetch, signal } = {}) {
   try {
     let response
     try {
-      response = await fetchImpl(SERVICE_STATUS_URL, {
+      response = await fetchImpl(statusUrl, {
         method: 'GET',
         redirect: 'error',
         headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
@@ -121,7 +129,7 @@ export async function loadWithdrawalStatus({ fetchImpl = fetch, signal } = {}) {
       if (controller.signal.aborted) throw controller.signal.reason
       throw failure('撤回名单暂时无法连接', 'fetch-failed')
     }
-    if (response.redirected || (response.status >= 300 && response.status < 400) || (response.url && response.url !== SERVICE_STATUS_URL))
+    if (response.redirected || (response.status >= 300 && response.status < 400) || (response.url && response.url !== statusUrl))
       throw failure('撤回名单发生重定向', 'redirect', response.status)
     if (response.status !== 200) {
       Promise.resolve(response.body?.cancel()).catch(() => {})
@@ -153,11 +161,12 @@ function sourceEntry(item) {
 // A withdrawn one is replaced by the newest older installer that is neither
 // withdrawn nor below the minimum version (which would block the customer at
 // first launch); with none left the platform is not offered at all.
-export function selectManagerDownloads(value, status) {
-  const current = validateManagerIndex(value)
+// options names the source the index was read from (see catalog.mjs).
+export function selectManagerDownloads(value, status, options = {}) {
+  const current = validateManagerIndex(value, options)
   const withdrawn = new Set(status.badVersions)
   if (!current.some((item) => withdrawn.has(item.version))) return { index: value, withdrawal: [] }
-  const history = managerHistoryItems(value)
+  const history = managerHistoryItems(value, options)
   const withdrawal = []
   const offered = current.flatMap((item) => {
     if (!withdrawn.has(item.version)) return [item]

@@ -20,6 +20,11 @@
     "wecom_qr":"/img/contact/wecom.png",
     "qr_mode":"auto"
   },
+  "manager_account_notice":{
+    "title":"使用本站「星芒账号」登录管理工具",
+    "lead":"在管理工具的登录框使用本站账号和密码，保持默认的「星芒账号」来源。",
+    "detail":"登录后核对账号昵称与可用额度。已有其他来源的登录状态时，先退出并切换到正确入口；不要把调用密钥填进账号密码栏。"
+  },
   "download_page_url":"/guide/manager#download-installers",
   "download_indexes":{"manager":"/cos-download-index/xingmang.json","chatgpt":"/cos-download-index/chatgpt.json","claude":"/cos-download-index/claude.json"}
 }
