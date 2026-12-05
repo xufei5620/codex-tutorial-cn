@@ -148,7 +148,7 @@ test('withdrawn mirrors pass the same write and cache validation as any other in
   await writeMirror(entries, { root })
   await saveMirrorState(entries, { cacheDir: root })
   assert.deepEqual(
-    validateManagerIndex((await readMirrorState({ cacheDir: root })).manager),
+    validateManagerIndex((await readMirrorState({ cacheDir: root })).newapi.manager),
     validateManagerIndex(JSON.parse(entries[0].json))
   )
 })
@@ -157,12 +157,12 @@ test('Codex and Claude indexes never carry or depend on withdrawal results', asy
   const entries = await prepareMirror({ fetchImpl: sources(withHistory(), { badVersions: ['0.2.18'] }).fetchImpl })
   assert.deepEqual(
     entries.map((entry) => Object.hasOwn(entry, 'withdrawal')),
-    [true, false, false]
+    [true, false, false, true, false, false]
   )
   const plain = await prepareMirror({ fetchImpl: sources(withHistory(), {}).fetchImpl })
   assert.deepEqual(
-    entries.slice(1).map((entry) => entry.json),
-    plain.slice(1).map((entry) => entry.json)
+    entries.filter((entry) => entry.product !== 'manager').map((entry) => entry.json),
+    plain.filter((entry) => entry.product !== 'manager').map((entry) => entry.json)
   )
 })
 

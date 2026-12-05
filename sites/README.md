@@ -52,6 +52,8 @@ sites/
 
 **改客服**：只改 `<站点>/site.json` 的 `contact`。两站必须各用各的：订阅站有企业微信和 Telegram，按量站只有企业微信。构建时会检查链接是 HTTPS、上传的二维码文件确实存在；`tools/tests/contact-guard.test.mjs` 和 `tools/check-contacts.mjs` 会拦住把客服写死在共用代码里、或一站出现另一站客服的情况。`qr_mode` 为 `auto` 时企业微信二维码由链接自动生成。
 
+**两站互不提对方**（0.2.27 起，yoyo 2026-12-04 定）：docs-new 只讲星芒账号、只给星芒站那套管理工具，docs-sub 只讲历史账号、只给历史站那套。共用页面写「本站」「本站账号」，不写哪一种账号；只有一站要说的话放进 `<站点>/site.json` 或 `<站点>/overrides/`。管理工具登录提示的三句话在 `<站点>/site.json` 的 `manager_account_notice`。构建后 `tools/check-site-isolation.mjs` 会拦住一站产物里出现另一站的账号名、站名或域名（docs-sub 不许出现「星芒账号」「星芒站」「按量站」、xm.solov.cc、docs-new.solov.cc，docs-new 反过来）。
+
 **图片**：共用页面里可以按文件位置写相对路径，例如在 `shared/pages/clients/codex.md` 里写 `![说明](../../img/clients/nodejs-download-win.png)`，VS Code 能直接预览，网站构建时自动换成 `/img/shared/...`。
 
 **Codex 零基础课程**：目录在 `studio/content/yichen/catalog.json`，章节在 `studio/content/yichen/chapters/`，配图在 `shared/img/yichen/`。来源说明见 `studio/content/sources.json`。
@@ -93,6 +95,7 @@ npm run format         # 统一代码格式（CI 会用 format:check 检查）
 npm run build          # 构建两站
 node tools/check-routes.mjs    # 链接、首页入口都能打开
 node tools/check-contacts.mjs  # 每站只含自己的客服
+node tools/check-site-isolation.mjs  # 两站互不提对方
 ```
 
 改了生成脚本或主题，想确认读者看到的内容没变：先在 main 上构建一次，把 `sub2api/.vitepress/dist` 复制到别处，再在自己的分支上构建，然后：

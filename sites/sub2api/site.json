@@ -22,6 +22,11 @@
     "telegram_url":"https://t.me/+4UmvMbm07acwZDA1",
     "telegram_qr":"/img/contact/telegram.png"
   },
+  "manager_account_notice":{
+    "title":"本站请使用「历史账号」登录管理工具",
+    "lead":"使用 api.solov.cc 的注册邮箱和密码登录管理工具。登录框中如有「用历史账号登录」，请先点击它再填写。",
+    "detail":"登录后核对账号昵称与可用额度。不要把调用密钥填进账号密码栏。"
+  },
   "download_page_url":"/guide/manager#download-installers",
   "download_indexes":{"manager":"/cos-download-index/xingmang.json","chatgpt":"/cos-download-index/chatgpt.json","claude":"/cos-download-index/claude.json"}
 }

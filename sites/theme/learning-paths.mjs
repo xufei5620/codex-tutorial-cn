@@ -66,7 +66,7 @@ const paths = [
       { id: 'install', title: '下载并安装', href: '/guide/manager#manager-install', goal: '选择系统和芯片，下载并安装管理工具。' },
       {
         id: 'account',
-        title: '登录并核对账号来源',
+        title: '登录并核对账号',
         href: '/guide/manager#manager-account',
         goal: '确认本站账号与所选接入方式，核对登录状态。'
       },

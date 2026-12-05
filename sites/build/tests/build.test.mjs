@@ -59,6 +59,7 @@ function fixture() {
       console_url: origin + '/dashboard',
       key_word: id === 'sub2api' ? 'API 密钥' : '令牌',
       contact: { wecom_url: `https://example.invalid/support/${id}`, qr_mode: 'auto' },
+      manager_account_notice: { title: 'Notice ' + id, lead: 'Lead ' + id, detail: 'Detail ' + id },
       download_page_url: '/guide/manager#download-installers',
       download_indexes: {
         manager: '/cos-download-index/xingmang.json',
@@ -222,6 +223,26 @@ test('bad download metadata is rejected before rendering', () => {
   s.downloads.windows.checksum = '123'
   fs.writeFileSync(file, JSON.stringify(s))
   assert.throws(() => generate('sub2api', f.sites), /SHA-256/)
+})
+test('each site carries its own manager login notice, and a missing or loose one is rejected', () => {
+  const f = fixture()
+  for (const id of ['sub2api', 'newapi']) {
+    generate(id, f.sites)
+    const pub = JSON.parse(fs.readFileSync(path.join(f.sites, id + '/.src/site.generated.json'), 'utf8'))
+    assert.deepEqual(pub.manager_account_notice, { title: 'Notice ' + id, lead: 'Lead ' + id, detail: 'Detail ' + id })
+  }
+  const file = path.join(f.sites, 'sub2api/site.json'),
+    s = JSON.parse(fs.readFileSync(file))
+  for (const notice of [
+    undefined,
+    [],
+    { title: 'x', lead: 'x' },
+    { title: 'x', lead: 'x', detail: ' ' },
+    { title: 'x', lead: 'x', detail: 'x', extra: 'x' }
+  ]) {
+    fs.writeFileSync(file, JSON.stringify({ ...s, manager_account_notice: notice }))
+    assert.throws(() => generate('sub2api', f.sites), /manager_account_notice/)
+  }
 })
 test('generated public data does not expose unrelated operator config', () => {
   const f = fixture(),

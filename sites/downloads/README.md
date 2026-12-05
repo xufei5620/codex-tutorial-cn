@@ -14,11 +14,34 @@
 
 ## 更新来源
 
-两站读取固定 COS 桶的 `xingmang/latest.json`、`chatgpt/latest.json` 和 `xingmang/offline/claude/latest.json`。Claude 安装包固定存放于 `xingmang/offline/claude/<platform-id>/sha256-<digest>/<fixed-fileName>`，复用已授权的 `xingmang/*` 存储范围；同源入口仍为 `/cos-download-index/claude.json`。索引由管理工具仓库的发布同步和官方包定时同步工作流生成；安装包来自不可变版本目录。用户下载文件直接访问 COS，教程站提供经过校验和公开投影的静态 JSON。星芒管理工具的清单还要过一遍管理工具的撤回名单，被撤回的版本不再提供（见下面「撤回名单与退回上一版」）。
+两站读取固定 COS 桶的 `xingmang/latest.json`（docs-sub 另读 `xingmang/api/latest.json`，见下一节）、`chatgpt/latest.json` 和 `xingmang/offline/claude/latest.json`。Claude 安装包固定存放于 `xingmang/offline/claude/<platform-id>/sha256-<digest>/<fixed-fileName>`，复用已授权的 `xingmang/*` 存储范围；同源入口仍为 `/cos-download-index/claude.json`。索引由管理工具仓库的发布同步和官方包定时同步工作流生成；安装包来自不可变版本目录。用户下载文件直接访问 COS，教程站提供经过校验和公开投影的静态 JSON。星芒管理工具的清单还要过一遍管理工具的撤回名单，被撤回的版本不再提供（见下面「撤回名单与退回上一版」）。
 
 浏览器读取同源 `/cos-download-index/xingmang.json`、`/cos-download-index/chatgpt.json` 与 `/cos-download-index/claude.json`。现有 Pages CI 使用 Node 有界读取这三份公开 COS 清单，执行相同的 schema 校验和公开字段投影，写入两站静态资源。`_routes.json` 的 include 与 exclude 都是这三条精确路径；exclude 优先，索引直接由静态 ASSETS 服务，不经过当前失败的 Worker 出网链路。`_headers` 对索引强制 JSON、no-store 和 nosniff。没有新源主机、上传密钥或用户请求头转发。
 
 页面初始化只读取三份小清单，安装说明与摘要区不再触发请求。索引或安装包还未上传时，不会编造下载地址。页面显示准备状态，并提供重试和本站客服入口。提供哪个系统以实际清单为准，不根据文件名猜测；Codex Mac 完整 ZIP、星芒 DMG 与 Claude Mac Universal 包分别说明，不将 Universal 复制成两份架构包。显示名称使用 Codex 桌面端，内部仍保留 `chatgpt` 产品与官方文件名。
+
+## 两站各给各的管理工具（0.2.27 起）
+
+管理工具从 0.2.27 起每次发版出两套包：星芒站那套只认星芒账号，历史站那套只认历史账号，两站完全分开（yoyo 2026-12-04 定）。教程站跟着分开：docs-new 只提供星芒站那套，docs-sub 只提供历史站那套，Codex 与 Claude 两份清单两站仍然一样。
+
+| | docs-new（`newapi`） | docs-sub（`sub2api`） |
+|---|---|---|
+| 源清单 | `xingmang/latest.json` | `xingmang/api/latest.json` |
+| 安装包目录 | `xingmang/releases/<版本>/` | `xingmang/api/releases/<版本>/` |
+| 撤回名单 | `…/xingmang-manager/service-status.json` | `…/xingmang-manager-api/service-status.json` |
+| 写进 | `newapi/public/cos-download-index/xingmang.json` | `sub2api/public/cos-download-index/xingmang.json` |
+
+历史站那套由管理工具仓库发版工作流的 `cos-sync-api` 作业传到 COS，跟星芒站那套同一个桶、同样的文件名，只是放在 `xingmang/api/` 下。两套文件名相同，所以分辨只靠目录：每一项的地址必须在本站那套的目录里，混进对方目录的一项会让本次 CI 失败。
+
+docs-sub 怎么切过去，不留空档：
+
+- `xingmang/api/latest.json` 存在：只用它，并只按历史站的撤回名单挑版本。这份名单由第一次出两套包的发版写好，所以清单出现以后名单读不到（404 也算）同样让 CI 失败。
+- 它还不存在（404）：星芒站清单的版本低于 0.2.27 时，docs-sub 照旧提供星芒站那一份（0.2.26 及以前的包两种账号都能登录），历史站名单这时不读；星芒站清单已经是 0.2.27 或更新时，那一版只认星芒账号，不能挂到 docs-sub。上一次部署已经给出安装包的，本次 CI 失败、保留上一次部署（日志写「保留现有镜像」），等历史站清单出来再一次切过去；从没部署过的才显示「暂未提供」。
+- 星芒站撤回名单只管 docs-new，历史站撤回名单只管 docs-sub。
+
+浏览器端同样按站检查：页面读同源的 `xingmang.json` 时带上本站编号，docs-new 拒绝历史站目录里的地址，docs-sub 拒绝 0.2.27 起的星芒站目录地址。CI 写文件和存缓存前，每一项再按它自己那一站的规则重查一遍，把一站的清单交给另一站会被拒绝；缓存按站分目录（`.cos-index-cache/<站>/<产品>.json`），对应的 Actions 缓存键是 `cos-index-mirror-v2-`。
+
+保留的 Pages Function（`functions/cos-download-index/[product].js`）只认星芒站那份清单，三条索引路由已经从它排除；不要把 docs-sub 的路由交回给它，否则 docs-sub 会把星芒站那套挂出来。
 
 ## 首次上线顺序
 
@@ -45,7 +68,7 @@ Actions 缓存仅记录曾读取到的公开规范清单，恢复时再次验证
 
 ## 撤回名单与退回上一版
 
-管理工具撤回一个版本时，客户端几分钟内就不再升级到它；教程下载页在下一次 `sites` 运行时跟上。生成星芒管理工具清单之前，CI 先读一次撤回名单：固定地址 `https://updatesnew.shenfengwl.fun/xingmang-manager/service-status.json`，即管理工具仓库 service-status、rollback-release 两个工作流写入、0.2.10 起的客户端读取的那一份。读取同样限 10 秒、拒绝重定向、不带凭据，正文上限 16 KiB，只接受 200。名单读法与客户端 `electron/service-status.ts` 一致：去掉开头的 v，最多看前 100 条，认不出的条目丢掉；`badVersions` 字段不存在表示没有撤回（名单清空时工作流会删掉这个字段）。读不到（包括 404）、正文不是 JSON 对象、`badVersions` 存在但不是数组时，本次 CI 失败，两站保持上一次部署：既不会把撤回的版本重新挂上，也不会因为一次读取失败撤掉全部下载。维护提示与分批放量不影响下载页。
+管理工具撤回一个版本时，客户端几分钟内就不再升级到它；教程下载页在下一次 `sites` 运行时跟上。生成星芒管理工具清单之前，CI 先读一次撤回名单：固定地址 `https://updatesnew.shenfengwl.fun/xingmang-manager/service-status.json`，即管理工具仓库 service-status、rollback-release 两个工作流写入、0.2.10 起的客户端读取的那一份；docs-sub 用历史站那套时读 `https://updatesnew.shenfengwl.fun/xingmang-manager-api/service-status.json`，规则相同。读取同样限 10 秒、拒绝重定向、不带凭据，正文上限 16 KiB，只接受 200。名单读法与客户端 `electron/service-status.ts` 一致：去掉开头的 v，最多看前 100 条，认不出的条目丢掉；`badVersions` 字段不存在表示没有撤回（名单清空时工作流会删掉这个字段）。读不到（包括 404）、正文不是 JSON 对象、`badVersions` 存在但不是数组时，本次 CI 失败，两站保持上一次部署：既不会把撤回的版本重新挂上，也不会因为一次读取失败撤掉全部下载。维护提示与分批放量不影响下载页。
 
 每个平台单独判断：当前版本不在名单里就照常提供；在名单里时，从源清单的 `history`（管理工具发版同步保留的最近 3 个旧版本安装包，逐条按 `files` 的规则校验地址、大小和 SHA-256）里挑最新的一版，它不能在名单里，也不能低于名单里的 `minimumVersion`（否则客户装上就被要求更新）。一个都没有时不提供这个平台，按钮显示「暂未提供」；三个平台都没有时，页面显示安装包准备中。没有任何撤回时，公开清单与过去逐字节相同，`history` 本身从不公开。运行日志 `mirrored` 摘要里星芒那一项的 `withdrawal` 列出每个被撤下的平台、撤下的版本和退回到的版本（`offered` 为 `null` 表示不提供）。Codex 与 Claude 两份清单不读这份名单。
 

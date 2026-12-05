@@ -11,12 +11,13 @@ import { validateDownloadConfiguration } from '../../build/site.mjs'
 const source = fs.readFileSync(new URL('../../theme/DownloadLink.vue', import.meta.url), 'utf8')
 const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'download-unit' })
-function setup(fetchCatalog) {
+function setup(fetchCatalog, site = 'newapi') {
   let destroy, mount
   const code = script.content.replace(/^import .*$/gm, '').replace('export default {', 'globalThis.component = {')
   const BrandIcon = Vue.defineComponent({ props: ['name'], setup: (props) => () => Vue.h('span', { 'data-brand-icon': props.name }) })
   const context = {
     ref: Vue.ref,
+    useData: () => ({ theme: Vue.ref({ studio: { site: { id: site } } }) }),
     AbortController,
     INDEX_ROUTES,
     downloadPlatformGroups,
@@ -142,9 +143,25 @@ test('mount loads all three catalogs once and installation details do not trigge
     ['manager', 'chatgpt', 'claude']
   )
   for (const call of calls) assert.equal(call.options.signal.aborted, false)
+  for (const call of calls) assert.equal(call.options.site, 'newapi')
   assert.equal(fixture.state.catalogs.value.manager.status, 'ready')
   assert.equal(fixture.state.catalogs.value.manager.items.length, 0)
   assert.equal(calls.length, 3)
+  fixture.destroy()
+})
+test('the history site page asks for the history site set', async () => {
+  const sites = []
+  const fixture = setup(async (product, options) => {
+    sites.push([product, options.site])
+    return []
+  }, 'sub2api')
+  fixture.mount()
+  await flush()
+  assert.deepEqual(sites, [
+    ['manager', 'sub2api'],
+    ['chatgpt', 'sub2api'],
+    ['claude', 'sub2api']
+  ])
   fixture.destroy()
 })
 test('the selected Mac option links straight to its published COS file without guessing missing files', async () => {

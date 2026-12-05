@@ -26,6 +26,19 @@ export function validateDownloadConfiguration(site) {
     throw Error('Download indexes must use the three fixed same-site routes')
 }
 
+// The manager login notice is per site: the two sites stay separate from
+// 0.2.27, so its wording is never shared or picked inside the common theme.
+const NOTICE_KEYS = ['title', 'lead', 'detail']
+export function validateManagerNotice(notice) {
+  if (!notice || typeof notice !== 'object' || Array.isArray(notice)) throw Error('site.json 缺少 manager_account_notice')
+  if (Object.keys(notice).sort().join() !== [...NOTICE_KEYS].sort().join())
+    throw Error('manager_account_notice 只能包含 ' + NOTICE_KEYS.join('、'))
+  for (const key of NOTICE_KEYS)
+    if (typeof notice[key] !== 'string' || !notice[key].trim() || notice[key].length > 200)
+      throw Error('manager_account_notice.' + key + ' 必须是 1–200 字的文字')
+  return notice
+}
+
 // Every site must keep a reachable customer-service contact of its own.
 function validateContact(contact, siteDirectory) {
   if (!contact || typeof contact !== 'object') throw Error('site.json 缺少 contact')
@@ -56,6 +69,7 @@ export function loadSite(id, siteDirectory) {
   for (const key of ['name', 'title', 'description'])
     if (typeof site[key] !== 'string' || !site[key].trim()) throw Error('site.json 缺少 ' + key)
   validateContact(site.contact, siteDirectory)
+  validateManagerNotice(site.manager_account_notice)
   validateDownloadConfiguration(site)
   for (const item of Object.values(site.downloads || {})) {
     if (item.url) https(item.url, 'Download URL')
@@ -109,6 +123,7 @@ export function publicSite(site, vars, contact) {
     codex_base_url: vars.CODEX_BASE_URL,
     openclaw_base_url: vars.OPENCLAW_BASE_URL,
     contact,
+    manager_account_notice: site.manager_account_notice,
     downloads: site.downloads || {},
     download_page_url: site.download_page_url,
     download_indexes: site.download_indexes
