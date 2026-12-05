@@ -79,7 +79,7 @@ Claude Desktop 是带窗口的 Claude 应用。先选对安装包、完成启动
 2. 回到应用，确认当前账号，打开新的聊天。
 3. 如果 Code、Cowork 不可用或提示升级，查看官方套餐、设备要求和组织策略。官方基础聊天与付费功能的范围不同，星芒充值不会改变这些官方权益。
 
-如果只准备了星芒账号和密钥，可以先走 [Claude Code CLI 接入](/clients/claude-code)。本站密码、安装授权码、API Key 都不能填进 Claude 官方账号登录框。
+如果只准备了本站账号和密钥，可以先走 [Claude Code CLI 接入](/clients/claude-code)。本站密码、安装授权码、API Key 都不能填进 Claude 官方账号登录框。
 
 **完成标志：** 当前账号正确，能够进入普通聊天。接着做 [第一次对话](#first-chat)；登录或权益报错时去 [故障处理](#troubleshooting)。普通官方登录用户可以跳过下面的专门部署说明。
 
