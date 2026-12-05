@@ -158,7 +158,7 @@ test('manager preserves older platform versions and never substitutes a missing 
   )
 })
 
-test('manager historical Linux packages remain valid but are excluded from public and browser catalogs', async () => {
+test('manager Linux packages are offered on docs-new only, and nowhere without a site', async () => {
   const value = managerFixture(),
     version = value.version
   const fileName = `xingmang-ai-manager_${version}_amd64.deb`,
@@ -184,6 +184,31 @@ test('manager historical Linux packages remain valid but are excluded from publi
     (await fetchCatalog('manager', { fetchImpl: async () => jsonResponse(value) })).map((item) => item.id),
     ['windows-x64']
   )
+  assert.deepEqual(
+    projectPublicIndex('manager', value, { site: 'newapi' }).files.map((file) => [file.platform, file.fileName]),
+    [
+      ['windows', value.files[0].fileName],
+      ['linux', fileName]
+    ]
+  )
+  assert.deepEqual(
+    (await fetchCatalog('manager', { fetchImpl: async () => jsonResponse(value), site: 'newapi' })).map((item) => item.id),
+    ['windows-x64', 'linux-x64']
+  )
+  assert.deepEqual(
+    downloadPlatformGroups('manager', { site: 'newapi' }).map((group) => group.platform),
+    ['windows', 'macos', 'linux']
+  )
+  for (const options of [undefined, { site: 'sub2api' }])
+    assert.deepEqual(
+      downloadPlatformGroups('manager', options).map((group) => group.platform),
+      ['windows', 'macos']
+    )
+  for (const product of ['chatgpt', 'claude'])
+    assert.deepEqual(
+      downloadPlatformGroups(product, { site: 'newapi' }).map((group) => group.platform),
+      ['windows', 'macos']
+    )
   value.files[1].sha256 = 'invalid'
   assert.throws(() => projectPublicIndex('manager', value))
 })
@@ -323,6 +348,14 @@ test('historical macOS and Linux packages validate while public catalogs include
     (await fetchCatalog('chatgpt', { fetchImpl: async () => jsonResponse(value) })).map((item) => item.id),
     ['macos-arm64']
   )
+  // Linux is a manager-only choice: docs-new does not offer the Codex Linux packages either.
+  for (const site of ['newapi', 'sub2api']) {
+    assert.deepEqual(Object.keys(projectPublicIndex('chatgpt', value, { site }).platforms), ['macos-arm64'])
+    assert.deepEqual(
+      (await fetchCatalog('chatgpt', { fetchImpl: async () => jsonResponse(value), site })).map((item) => item.id),
+      ['macos-arm64']
+    )
+  }
   platforms['macos-arm64'].artifact.key = platforms['macos-arm64'].artifact.key.replace(`sha256-${HASH}`, '26.930.1')
   assert.throws(() => validateChatgptIndex({ schemaVersion: 1, product: 'chatgpt', platforms }))
 })

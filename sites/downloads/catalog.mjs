@@ -42,8 +42,17 @@ const MAX_INDEX_BYTES = 256 * 1024
 const TIMEOUT_MS = 10000
 const DOWNLOAD_SYSTEMS = Object.freeze([
   ['windows', 'Windows'],
-  ['macos', 'macOS']
+  ['macos', 'macOS'],
+  ['linux', 'Linux']
 ])
+// Linux is offered for the manager on docs-new only: only the 星芒站 set ships
+// Linux (from 0.2.27), and docs-sub never mentions it. The Codex and Claude
+// indexes keep their historical Linux entries out of the page. A system is
+// offered by the page once its index lists it; nothing is shown before that.
+function offersSystem(product, platform, site) {
+  if (platform === 'linux') return product === 'manager' && site === 'newapi'
+  return platform === 'windows' || platform === 'macos'
+}
 const FAILURE_DETAILS = new WeakMap()
 const FAILURE_CODES = Object.freeze({
   init: ['setup', 'request-signal', 'product'],
@@ -243,7 +252,8 @@ const CLAUDE_PLATFORMS = Object.freeze([
 
 // Display-only projections share the exact platform definitions with validation.
 // No URL is synthesized for a platform that has not been published.
-export function downloadPlatformGroups(product) {
+// options.site names the page's site; it decides whether Linux is a choice.
+export function downloadPlatformGroups(product, { site } = {}) {
   if (!Object.hasOwn(INDEX_ROUTES, product)) throw new Error('安装包类型无效')
   const platforms =
     product === 'manager'
@@ -251,7 +261,7 @@ export function downloadPlatformGroups(product) {
       : product === 'claude'
         ? CLAUDE_PLATFORMS
         : Object.entries(CHATGPT_PLATFORMS).map(([id, entry]) => ({ ...entry, id }))
-  return DOWNLOAD_SYSTEMS.map(([platform, title]) => ({
+  return DOWNLOAD_SYSTEMS.filter(([platform]) => offersSystem(product, platform, site)).map(([platform, title]) => ({
     platform,
     title,
     packages: platforms
@@ -265,10 +275,6 @@ export function downloadPlatformGroups(product) {
         requiresLicense: product === 'chatgpt' && platform === 'windows'
       }))
   }))
-}
-
-function isDownloadPlatform(item) {
-  return DOWNLOAD_SYSTEMS.some(([platform]) => item.platform === platform)
 }
 
 function isObject(value) {
@@ -709,7 +715,9 @@ export async function loadCatalogIndex(product, { fetchImpl = fetch, signal, ups
 
 export async function fetchCatalog(product, options = {}) {
   const value = await loadCatalogIndex(product, options)
-  return value === null ? [] : validateIndex(product, value, { site: options.site }).filter(isDownloadPlatform)
+  return value === null
+    ? []
+    : validateIndex(product, value, { site: options.site }).filter((item) => offersSystem(product, item.platform, options.site))
 }
 
 // Keep account-independent index responses small and remove source internals
@@ -717,9 +725,9 @@ export async function fetchCatalog(product, options = {}) {
 // options names the site the index is published on, or the source it was read
 // from; without either a manager index must be a 星芒站 one.
 export function projectPublicIndex(product, value, options = {}) {
-  // Historical source indexes and cached snapshots can still contain Linux.
-  // Validate them fully, then publish only the systems offered by this page.
-  const items = validateIndex(product, value, options).filter(isDownloadPlatform)
+  // Source indexes and cached snapshots can contain Linux. Validate them fully,
+  // then publish only the systems this site's page offers (see offersSystem).
+  const items = validateIndex(product, value, options).filter((item) => offersSystem(product, item.platform, options.site))
   if (product === 'manager')
     return {
       schemaVersion: 1,
