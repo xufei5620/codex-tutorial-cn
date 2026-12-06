@@ -2,7 +2,7 @@
 
 两站的管理工具教程沿用 v5.6 学习空间布局，直接提供三组按系统和架构标注的安装包按钮：星芒 AI 管理工具、Codex 桌面端离线包、Claude Desktop 离线包。管理工具是主下载入口；另外两组仅在正常安装失败或网络异常时备用。按钮直接访问对应 COS 文件，不再打开飞书；Codex Windows 安装包与许可文件并列，Claude Windows 完整 MSIX 不需要单独许可文件。
 
-下载区域仅提供 Windows 与 macOS，两类系统的图标、架构选项和安装说明对三个产品保持一致。历史源索引与缓存中的 Linux 条目仍按原 schema 校验，但公开清单和页面均过滤掉它们；COS 已有文件不删除，其它 Linux 教程不受影响。
+下载区域提供 Windows 与 macOS，两类系统的图标、架构选项和安装说明对三个产品保持一致。Linux 只出现在 docs-new 的管理工具一组（管理工具 0.2.27 起只有星芒站那套出 Linux 包，x64 与 arm64 两个 DEB）：`xingmang/latest.json` 里有 `platform: linux`、`kind: installer` 的条目时，docs-new 的公开清单带上它们，页面多出「Linux」按钮、面板里给查架构的命令、`sudo apt install` 命令和 `/guide/manager-linux` 安装页的链接；清单里没有时按钮不出现，不显示「暂未提供」。docs-sub 的公开清单和页面一律去掉 Linux，安装页只在 `newapi/pages/` 下，构建后 `tools/check-site-isolation.mjs` 核对 docs-sub 既没有这一页、也没有页面链到它。Codex 与 Claude 两份清单里的 Linux 条目仍按原 schema 校验，两站都不公开；COS 已有文件不删除。
 
 管理工具为主下载区，两个桌面客户端归入备用安装包区域。系统按钮保持一排，点击后在正常文档流中展开选项，不覆盖后续内容；一次只展开一个系统面板，可再次点击收起，Escape 返回触发按钮。桌面端的双选项并排，窄屏纵向排列。
 

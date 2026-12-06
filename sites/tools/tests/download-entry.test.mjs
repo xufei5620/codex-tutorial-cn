@@ -25,6 +25,7 @@ function setup(fetchCatalog, site = 'newapi') {
     BrandIcon,
     windowsIcon: '/mock/windows.svg',
     appleIcon: '/mock/apple.svg',
+    linuxIcon: '/mock/linux.png',
     fetch: () => {
       throw Error('Unmocked network is forbidden')
     },
@@ -491,4 +492,76 @@ test('both current sites use the same selector without old Feishu downloads or p
   assert.ok(layout.includes('data.value.site.download_page_url'))
   assert.equal(manager.includes('飞书'), false)
   assert.equal(manager.includes('<p class="manager-download"><DownloadLink'), false)
+})
+test('Linux appears on docs-new only once its index lists a Linux package', async () => {
+  const fileName = 'xingmang-ai-manager_0.2.27_amd64.deb'
+  const item = {
+    id: 'linux-x64',
+    platform: 'linux',
+    label: 'Linux x64',
+    architecture: 'x64',
+    version: '0.2.27',
+    fileName,
+    url: COS_ROOT + '/xingmang/releases/0.2.27/' + fileName,
+    bytes: 120000000,
+    format: 'deb',
+    sha256: 'c'.repeat(64)
+  }
+  const empty = setup(async () => [])
+  empty.mount()
+  await flush()
+  assert.equal((await render(empty.state)).includes('data-system="linux"'), false)
+  empty.state.selectSystem('manager', 'linux')
+  assert.equal(empty.state.activeSelection.value, null)
+  empty.destroy()
+  const fixture = setup(async (product) => (product === 'manager' ? [item] : []))
+  fixture.mount()
+  await flush()
+  let html = await render(fixture.state)
+  assert.equal((html.match(/data-system="linux"/g) || []).length, 1)
+  assert.match(systemButton(html, 'manager', 'linux'), /aria-expanded="false"/)
+  assert.equal(panel(html, 'manager', 'linux').hidden, true)
+  fixture.state.selectSystem('manager', 'linux')
+  html = await render(fixture.state)
+  const linux = panel(html, 'manager', 'linux'),
+    x64 = option(linux.content, 'linux-x64'),
+    arm = option(linux.content, 'linux-arm64')
+  assert.equal(linux.hidden, false)
+  assert.ok(linux.content.includes('dpkg --print-architecture'))
+  assert.ok(linux.content.includes('Ubuntu 22.04 / 24.04、Debian 12'))
+  assert.ok(linux.content.includes('href="/guide/manager-linux"'))
+  assert.ok(x64.includes('href="' + item.url + '"'))
+  assert.ok(x64.includes('Intel / AMD 处理器'))
+  assert.ok(x64.includes('amd64'))
+  assert.ok(x64.includes('下载 DEB'))
+  assert.ok(x64.includes('sudo apt install ./' + fileName))
+  assert.ok(x64.includes(item.sha256))
+  assert.ok(arm.includes('ARM 处理器'))
+  assert.ok(arm.includes(' disabled'))
+  assert.equal(arm.includes('href='), false)
+  fixture.destroy()
+})
+test('docs-sub never shows Linux, even when handed a Linux package', async () => {
+  const item = {
+    id: 'linux-x64',
+    platform: 'linux',
+    architecture: 'x64',
+    version: '0.2.27',
+    fileName: 'xingmang-ai-manager_0.2.27_amd64.deb',
+    url: COS_ROOT + '/xingmang/releases/0.2.27/xingmang-ai-manager_0.2.27_amd64.deb',
+    bytes: 120000000,
+    format: 'deb',
+    sha256: 'c'.repeat(64)
+  }
+  const fixture = setup(async (product) => (product === 'manager' ? [item] : []), 'sub2api')
+  fixture.mount()
+  await flush()
+  fixture.state.selectSystem('manager', 'linux')
+  assert.equal(fixture.state.activeSelection.value, null)
+  const html = await render(fixture.state)
+  assert.equal(html.includes('data-system="linux"'), false)
+  assert.equal(html.includes('Linux'), false)
+  assert.equal(html.includes('/guide/manager-linux'), false)
+  assert.equal(html.includes('.deb'), false)
+  fixture.destroy()
 })

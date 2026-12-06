@@ -134,16 +134,55 @@ test('a 星芒站 build from the split on is never offered on docs-sub', async (
   )
 })
 
-test('the 星芒站 Linux packages pass through docs-new untouched and never reach docs-sub', async () => {
-  // Only the 星芒站 set ships Linux; the page offers Windows and macOS only.
+test('the 星芒站 Linux packages are offered on docs-new and never reach docs-sub', async () => {
+  // Only the 星芒站 set ships Linux, so only docs-new offers it.
   const xm = managerIndex('xm', '0.2.27')
   xm.files.push(entry('xm', '0.2.27', 'linux-x64'), entry('xm', '0.2.27', 'linux-arm64'))
   const entries = await prepareMirror({ fetchImpl: upstream({ xm, api: managerIndex('api', '0.2.27') }).fetchImpl })
+  const newapi = JSON.parse(managerOf(entries, 'newapi').json).files
   assert.deepEqual(
-    JSON.parse(managerOf(entries, 'newapi').json).files.map((file) => file.platform),
+    newapi.map((file) => [file.platform, file.architecture]),
+    [
+      ['windows', 'x64'],
+      ['macos', 'arm64'],
+      ['linux', 'x64'],
+      ['linux', 'arm64']
+    ]
+  )
+  for (const file of newapi.filter((item) => item.platform === 'linux')) assert.ok(file.key.startsWith('xingmang/releases/0.2.27/'))
+  assert.equal(managerOf(entries, 'sub2api').json.includes('.deb'), false)
+  assert.equal(managerOf(entries, 'sub2api').json.includes('linux'), false)
+  // Before Linux ships the 星芒站 index has no Linux entry, and neither has docs-new.
+  const before = await prepareMirror({
+    fetchImpl: upstream({ xm: managerIndex('xm', '0.2.27'), api: managerIndex('api', '0.2.27') }).fetchImpl
+  })
+  assert.equal(managerOf(before, 'newapi').json.includes('linux'), false)
+})
+
+test('docs-sub drops Linux even from a 星芒站 index it may offer, and docs-new keeps Linux through the cache', async () => {
+  // docs-sub may offer a 星芒站 index older than the split; Linux in it is never offered there.
+  const xm = managerIndex('xm', '0.2.26')
+  xm.files.push(entry('xm', '0.2.26', 'linux-x64'))
+  const entries = await prepareMirror({ fetchImpl: upstream({ xm }).fetchImpl })
+  assert.deepEqual(
+    JSON.parse(managerOf(entries, 'sub2api').json).files.map((file) => file.platform),
     ['windows', 'macos']
   )
-  assert.equal(managerOf(entries, 'sub2api').json.includes('.deb'), false)
+  assert.equal(
+    projectPublicIndex('manager', xm, { site: 'sub2api' }).files.some((file) => file.platform === 'linux'),
+    false
+  )
+  const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xm-site-linux-'))
+  await saveMirrorState(entries, { cacheDir })
+  const cached = await readMirrorState({ cacheDir })
+  assert.deepEqual(
+    cached.newapi.manager.files.map((file) => file.platform),
+    ['windows', 'macos', 'linux']
+  )
+  assert.deepEqual(
+    cached.sub2api.manager.files.map((file) => file.platform),
+    ['windows', 'macos']
+  )
 })
 
 test('docs-sub follows the history site withdrawal list, and an unreadable one fails the run', async () => {

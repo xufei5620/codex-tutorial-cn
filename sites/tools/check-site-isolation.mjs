@@ -13,6 +13,13 @@ const FOREIGN_WORDS = Object.freeze({
   sub2api: Object.freeze(['星芒账号', '星芒站', '按量站']),
   newapi: Object.freeze(['历史账号', '历史站', '订阅站'])
 })
+// Pages only one site has. The Linux install page belongs to docs-new: only the
+// 星芒站 set ships Linux. The other site's build must neither contain the page
+// nor link to it from any rendered page. Script bundles are not checked: the
+// shared download component carries the link but renders it on docs-new only.
+const OWN_PAGES = Object.freeze({
+  newapi: Object.freeze(['guide/manager-linux'])
+})
 const readSite = (root, id) => JSON.parse(fs.readFileSync(path.join(root, id, 'site.json'), 'utf8'))
 function* files(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -42,10 +49,15 @@ export function checkIsolation(ids = SITES, root = ROOT) {
       continue
     }
     const markers = foreignMarkers(id, sites)
+    const foreignPages = ids.filter((other) => other !== id).flatMap((other) => OWN_PAGES[other] || [])
+    for (const page of foreignPages)
+      if (fs.existsSync(path.join(dist, page + '.html'))) errors.push(id + ': has the other site page ' + page)
     for (const file of files(dist)) {
-      const text = fs.readFileSync(file, 'utf8')
-      for (const marker of markers)
-        if (text.includes(marker)) errors.push(id + ': ' + path.relative(dist, file).replaceAll('\\', '/') + ' mentions ' + marker)
+      const text = fs.readFileSync(file, 'utf8'),
+        name = path.relative(dist, file).replaceAll('\\', '/')
+      for (const marker of markers) if (text.includes(marker)) errors.push(id + ': ' + name + ' mentions ' + marker)
+      if (name.endsWith('.html'))
+        for (const page of foreignPages) if (text.includes('/' + page)) errors.push(id + ': ' + name + ' links to ' + page)
     }
   }
   return errors

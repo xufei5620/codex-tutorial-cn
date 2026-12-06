@@ -47,6 +47,19 @@ test('the other site account name or address anywhere in the build fails', () =>
   ])
 })
 
+test('docs-sub neither has the docs-new Linux install page nor links to it', () => {
+  const root = fixture({
+    sub2api: { 'index.html': '<a href="/guide/manager-linux">安装步骤</a>', 'assets/theme.js': 'href:"/guide/manager-linux"' },
+    newapi: { 'index.html': '<a href="/guide/manager-linux">安装步骤</a>' }
+  })
+  fs.mkdirSync(path.join(root, 'sub2api', '.vitepress', 'dist', 'guide'))
+  fs.writeFileSync(path.join(root, 'sub2api', '.vitepress', 'dist', 'guide', 'manager-linux.html'), '<p>Linux</p>')
+  assert.deepEqual(checkIsolation(['sub2api', 'newapi'], root).sort(), [
+    'sub2api: has the other site page guide/manager-linux',
+    'sub2api: index.html links to guide/manager-linux'
+  ])
+})
+
 test('a missing build is reported instead of passing', () => {
   const root = fixture({})
   fs.rmSync(path.join(root, 'newapi', '.vitepress'), { recursive: true })

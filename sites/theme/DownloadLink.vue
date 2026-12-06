@@ -5,7 +5,8 @@ import { fetchCatalog, INDEX_ROUTES, downloadPlatformGroups } from '../downloads
 import BrandIcon from './BrandIcon.vue';
 import windowsIcon from '../studio/assets/os/windows.svg';
 import appleIcon from '../studio/assets/os/apple.svg';
-const systemIcons = { windows: windowsIcon, macos: appleIcon };
+import linuxIcon from '../studio/assets/os/linux.png';
+const systemIcons = { windows: windowsIcon, macos: appleIcon, linux: linuxIcon };
 const products = [
   {
     id: 'manager',
@@ -31,7 +32,10 @@ const products = [
 ];
 // Each site offers only its own manager set (星芒站 on docs-new, 历史站 on
 // docs-sub): the page checks the mirrored index against its own site.
+// Linux is a choice on docs-new only, and only once its index lists a Linux
+// package; Windows and macOS stay visible with a pending label.
 const { theme } = useData();
+const site = theme.value.studio?.site?.id;
 const picker = ref(),
   activeSelection = ref(null),
   catalogs = ref(Object.fromEntries(products.map((product) => [product.id, { status: 'idle', items: [] }]))),
@@ -45,7 +49,7 @@ async function load(product) {
   controllers.set(product, controller);
   catalogs.value[product] = { status: 'loading', items: [] };
   try {
-    const items = await fetchCatalog(product, { fetchImpl: fetch, signal: controller.signal, site: theme.value.studio?.site?.id });
+    const items = await fetchCatalog(product, { fetchImpl: fetch, signal: controller.signal, site });
     if (!disposed && controllers.get(product) === controller) catalogs.value[product] = { status: 'ready', items };
   } catch {
     if (!disposed && controllers.get(product) === controller) catalogs.value[product] = { status: 'error', items: [] };
@@ -57,13 +61,15 @@ function bytes(value) {
   return value >= 1024 ** 3 ? (value / 1024 ** 3).toFixed(2) + ' GB' : (value / 1024 ** 2).toFixed(1) + ' MB';
 }
 function packageGroups(product) {
-  return downloadPlatformGroups(product).map((group) => ({
-    ...group,
-    packages: group.packages.map((definition) => ({
-      ...definition,
-      item: catalogs.value[product].items.find((item) => item.id === definition.id)
+  return downloadPlatformGroups(product, { site })
+    .map((group) => ({
+      ...group,
+      packages: group.packages.map((definition) => ({
+        ...definition,
+        item: catalogs.value[product].items.find((item) => item.id === definition.id)
+      }))
     }))
-  }));
+    .filter((group) => group.platform !== 'linux' || group.packages.some((entry) => entry.item));
 }
 function pendingLabel(product) {
   return product === 'manager' ? '暂未提供' : '准备中';
@@ -72,7 +78,7 @@ function isActive(product, system) {
   return activeSelection.value?.product === product && activeSelection.value?.system === system;
 }
 function selectSystem(product, system, event) {
-  if (!Object.hasOwn(INDEX_ROUTES, product) || !downloadPlatformGroups(product).some((group) => group.platform === system)) return;
+  if (!Object.hasOwn(INDEX_ROUTES, product) || !packageGroups(product).some((group) => group.platform === system)) return;
   activeSelection.value = isActive(product, system) ? null : { product, system };
   activeButton = activeSelection.value ? event?.currentTarget : null;
 }
@@ -93,10 +99,14 @@ function optionDescription(product, entry) {
   if (product === 'claude' && entry.platform === 'macos')
     return entry.format === 'dmg' ? '打开后拖入“应用程序”，适合日常安装。' : '按系统安装器提示完成，也适合统一部署。';
   if (entry.platform === 'macos') return entry.architecture === 'arm64' ? '适用于 M 系列芯片的 Mac。' : '适用于搭载 Intel 处理器的 Mac。';
+  if (entry.platform === 'linux')
+    return entry.architecture === 'arm64' ? '终端显示 arm64 时选择此项。' : '终端显示 amd64 时选择此项，适用于大多数 Linux 电脑。';
   return entry.architecture === 'arm64' ? '适用于搭载 ARM 处理器的 Windows 电脑。' : '适用于大多数 Windows 电脑（x64）。';
 }
 function panelHint(product, system) {
   if (product === 'claude' && system === 'macos') return '两种格式均为通用版，支持 Apple 芯片与 Intel。日常安装选择 DMG 即可。';
+  if (system === 'linux')
+    return '适用于 Ubuntu 22.04 / 24.04、Debian 12。按 Ctrl+Alt+T 打开终端，输入 dpkg --print-architecture 后按回车键，按显示的结果选择。';
   return system === 'windows'
     ? '在“设置 → 系统 → 系统信息”中查看“系统类型”，确认电脑的处理器架构。'
     : '在苹果菜单的“关于本机”中查看芯片或处理器。';
@@ -105,6 +115,9 @@ function windowsCommand(item) {
   return (
     "Add-AppxProvisionedPackage -Online -PackagePath '.\\" + item.fileName + "' -LicensePath '.\\" + item.licenseFileName + "' -Regions all"
   );
+}
+function debCommand(item) {
+  return 'sudo apt install ./' + item.fileName;
 }
 function claudeWindowsCommand(item) {
   return "Add-AppxProvisionedPackage -Online -PackagePath '.\\" + item.fileName + "' -SkipLicense -Regions all";
@@ -179,7 +192,8 @@ onBeforeUnmount(() => {
         >
           <div class="installer-panel-heading"
             ><h4>{{ product.id === 'claude' && group.platform === 'macos' ? '选择安装方式' : '选择电脑的芯片类型' }}</h4
-            ><p>{{ panelHint(product.id, group.platform) }}</p></div
+            ><p>{{ panelHint(product.id, group.platform) }}</p
+            ><a v-if="group.platform === 'linux'" class="installer-guide-link" href="/guide/manager-linux">查看 Linux 版安装步骤 →</a></div
           >
           <ul class="installer-direct-list" :class="{ 'installer-single-option': group.packages.length === 1 }">
             <li v-for="entry in group.packages" :key="entry.id" class="installer-option" :data-package="entry.id">
@@ -245,6 +259,10 @@ onBeforeUnmount(() => {
                   <template v-else-if="product.id === 'claude' && entry.item.format === 'msix'"
                     ><p>无需单独许可文件。在安装包所在文件夹打开管理员 PowerShell，执行：</p
                     ><pre><code>{{claudeWindowsCommand(entry.item)}}</code></pre>
+                  </template>
+                  <template v-else-if="entry.item.format === 'deb'"
+                    ><p>双击 DEB，在弹出的安装窗口中点击「安装」并输入开机密码。未出现安装窗口时，在安装包所在文件夹中打开终端，执行：</p
+                    ><pre><code>{{debCommand(entry.item)}}</code></pre>
                   </template>
                   <p v-else-if="entry.item.format === 'dmg'">打开 DMG，将应用拖入“应用程序”后启动。</p>
                   <p v-else-if="entry.item.format === 'pkg'">打开 PKG，按系统安装器提示完成安装。</p>
@@ -414,6 +432,11 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   color: #52667f;
   margin: 0;
+}
+.installer-guide-link {
+  display: inline-block;
+  font-size: 13px;
+  margin-top: 6px;
 }
 .installer-direct-list {
   display: grid;
