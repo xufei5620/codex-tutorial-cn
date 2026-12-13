@@ -2,6 +2,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { useData } from 'vitepress';
 import { fetchCatalog, INDEX_ROUTES, downloadPlatformGroups } from '../downloads/catalog.mjs';
+import { downloadHref, readDownloadSession, signInForDownload, signOutOfDownload } from '../downloads/download-gate.mjs';
 import BrandIcon from './BrandIcon.vue';
 import windowsIcon from '../studio/assets/os/windows.svg';
 import appleIcon from '../studio/assets/os/apple.svg';
@@ -36,6 +37,13 @@ const products = [
 // package; Windows and macOS stay visible with a pending label.
 const { theme } = useData();
 const site = theme.value.studio?.site?.id;
+// Installers are for signed-in customers only (yoyo 2026-12-13): until the
+// page's own sign-in says so, the download area is replaced by the sign-in box.
+// Its wording is per site (site.json download_login).
+const loginCopy = theme.value.studio?.site?.download_login || {};
+const gate = ref({ status: 'checking', username: '', expiresAt: 0 }),
+  login = ref({ username: '', password: '', code: '', step: 'password', busy: false, error: '' });
+let sessionController = null;
 const picker = ref(),
   activeSelection = ref(null),
   catalogs = ref(Object.fromEntries(products.map((product) => [product.id, { status: 'idle', items: [] }]))),
@@ -56,6 +64,48 @@ async function load(product) {
   } finally {
     if (controllers.get(product) === controller) controllers.delete(product);
   }
+}
+async function checkSession() {
+  sessionController?.abort();
+  const controller = new AbortController();
+  sessionController = controller;
+  const session = await readDownloadSession(fetch, controller.signal);
+  if (disposed || sessionController !== controller) return;
+  sessionController = null;
+  gate.value = session.signedIn
+    ? { status: 'signed-in', username: session.username, expiresAt: session.expiresAt }
+    : { status: 'signed-out', username: '', expiresAt: 0 };
+}
+async function submitLogin() {
+  const form = login.value;
+  if (form.busy || !form.username.trim() || !form.password || (form.step === 'code' && !form.code.trim())) return;
+  form.busy = true;
+  form.error = '';
+  const result = await signInForDownload(fetch, {
+    username: form.username.trim(),
+    password: form.password,
+    code: form.step === 'code' ? form.code.trim() : undefined
+  });
+  if (disposed) return;
+  form.busy = false;
+  if (result.ok) {
+    gate.value = { status: 'signed-in', username: result.username, expiresAt: result.expiresAt };
+    login.value = { username: '', password: '', code: '', step: 'password', busy: false, error: '' };
+  } else if (result.twoFactor) {
+    form.step = 'code';
+    form.code = '';
+  } else form.error = result.error;
+}
+async function logout() {
+  await signOutOfDownload(fetch);
+  if (!disposed) gate.value = { status: 'signed-out', username: '', expiresAt: 0 };
+}
+// The sign-in lasts two hours; a click after that shows the sign-in box again
+// instead of opening a tab that only bounces back here.
+function guardDownload(event) {
+  if (gate.value.status === 'signed-in' && gate.value.expiresAt > Date.now()) return;
+  event.preventDefault();
+  gate.value = { status: 'signed-out', username: '', expiresAt: 0 };
 }
 function bytes(value) {
   return value >= 1024 ** 3 ? (value / 1024 ** 3).toFixed(2) + ' GB' : (value / 1024 ** 2).toFixed(1) + ' MB';
@@ -123,6 +173,7 @@ function claudeWindowsCommand(item) {
   return "Add-AppxProvisionedPackage -Online -PackagePath '.\\" + item.fileName + "' -SkipLicense -Regions all";
 }
 onMounted(() => {
+  if (gate.value.status === 'checking') checkSession();
   for (const product of products) if (catalogs.value[product.id].status === 'idle') load(product.id);
 });
 onBeforeUnmount(() => {
@@ -130,11 +181,64 @@ onBeforeUnmount(() => {
   activeButton = null;
   for (const controller of controllers.values()) controller.abort();
   controllers.clear();
+  sessionController?.abort();
+  sessionController = null;
 });
 </script>
 <template>
-  <section ref="picker" id="download-installers" class="installer-picker" aria-label="安装包下载" @keydown="closeOnEscape">
-    <template v-for="product in products" :key="product.id">
+  <section
+    ref="picker"
+    id="download-installers"
+    class="installer-picker"
+    aria-label="安装包下载"
+    :aria-busy="gate.status === 'checking'"
+    @keydown="closeOnEscape"
+  >
+    <section v-if="gate.status === 'signed-out'" class="installer-login" aria-labelledby="download-login-title">
+      <h2 id="download-login-title">登录后下载</h2>
+      <p class="installer-login-notice">{{ loginCopy.notice }}</p>
+      <form class="installer-login-form" novalidate @submit.prevent="submitLogin">
+        <template v-if="login.step === 'password'">
+          <label
+            ><span>{{ loginCopy.identifier_label }}</span
+            ><input v-model="login.username" name="username" autocomplete="username" required :disabled="login.busy"
+          /></label>
+          <label
+            ><span>密码</span
+            ><input
+              v-model="login.password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              :disabled="login.busy"
+          /></label>
+          <button type="submit" class="gold-button" :disabled="login.busy">登录</button>
+        </template>
+        <template v-else>
+          <label
+            ><span>请输入验证器中的 6 位验证码</span
+            ><input
+              v-model="login.code"
+              name="code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="32"
+              required
+              :disabled="login.busy"
+          /></label>
+          <button type="submit" class="gold-button" :disabled="login.busy">验证</button>
+        </template>
+        <p v-if="login.error" class="installer-login-error" role="alert">{{ login.error }}</p>
+      </form>
+      <p v-if="loginCopy.register_url" class="installer-login-register"
+        >还没有账号？<a :href="loginCopy.register_url" target="_blank" rel="noopener noreferrer">前往注册</a></p
+      >
+    </section>
+    <p v-if="gate.status === 'signed-in'" class="installer-signed-in"
+      >已登录：{{ gate.username }}<button type="button" class="installer-logout" @click="logout">退出</button></p
+    >
+    <template v-for="product in gate.status === 'signed-in' ? products : []" :key="product.id">
       <div v-if="product.id === 'chatgpt'" class="installer-backup-heading"
         ><h2>桌面端离线安装包</h2><p>正常安装遇到网络问题时，使用下面的备用包。</p></div
       >
@@ -212,11 +316,12 @@ onBeforeUnmount(() => {
                 <a
                   v-if="entry.item"
                   class="gold-button"
-                  :href="entry.item.url"
+                  :href="downloadHref(entry.item.key)"
                   :aria-label="product.title + ' ' + entry.label + ' 下载 ' + entry.format.toUpperCase()"
                   target="_blank"
                   rel="noopener noreferrer"
                   referrerpolicy="no-referrer"
+                  @click="guardDownload"
                   >下载 {{ entry.format.toUpperCase() }}</a
                 >
                 <button
@@ -229,13 +334,14 @@ onBeforeUnmount(() => {
                 >
                 <template v-if="entry.requiresLicense"
                   ><a
-                    v-if="entry.item && entry.item.licenseUrl"
+                    v-if="entry.item && entry.item.licenseKey"
                     class="soft-button installer-license"
-                    :href="entry.item.licenseUrl"
+                    :href="downloadHref(entry.item.licenseKey)"
                     :aria-label="product.title + ' ' + entry.label + ' 许可文件'"
                     target="_blank"
                     rel="noopener noreferrer"
                     referrerpolicy="no-referrer"
+                    @click="guardDownload"
                     >许可文件</a
                   ><button
                     v-else
@@ -252,7 +358,7 @@ onBeforeUnmount(() => {
                 <summary>安装说明与校验</summary>
                 <!-- prettier-ignore -->
                 <div class="installer-instructions">
-                  <template v-if="product.id === 'chatgpt' && entry.item.format === 'msix' && entry.item.licenseUrl"
+                  <template v-if="product.id === 'chatgpt' && entry.item.format === 'msix' && entry.item.licenseKey"
                     ><p>安装包与许可文件须保持相同版本和架构。在所在文件夹打开管理员 PowerShell，执行：</p
                     ><pre><code>{{windowsCommand(entry.item)}}</code></pre>
                   </template>
@@ -287,6 +393,90 @@ onBeforeUnmount(() => {
   --muted: #5f7188;
   scroll-margin-top: 90px;
   margin: 26px 0 36px;
+}
+.installer-login {
+  border: 1px solid #dac69f;
+  border-top: 3px solid var(--gold);
+  border-radius: 12px;
+  background: #fff;
+  padding: 28px;
+  margin: 12px 0 34px;
+  max-width: 520px;
+}
+.installer-login > h2 {
+  margin: 0 0 7px;
+  padding: 0;
+  border: 0;
+  font-size: 22px;
+  line-height: 1.4;
+}
+.installer-login-notice {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 0 0 18px;
+}
+.installer-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.installer-login-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.installer-login-form input {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  font-size: 15px;
+}
+.installer-login-form input:focus-visible,
+.installer-login-form button:focus-visible,
+.installer-logout:focus-visible {
+  outline: 3px solid #35658a;
+  outline-offset: 2px;
+}
+.installer-login-form button {
+  min-height: 44px;
+  justify-content: center;
+}
+.installer-login-form button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.installer-login-error {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #a12f2f;
+}
+.installer-login-register {
+  margin: 16px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.installer-signed-in {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #52667f;
+}
+.installer-logout {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--navy);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 13px;
 }
 .installer-primary {
   border: 1px solid var(--line);

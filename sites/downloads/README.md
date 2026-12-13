@@ -16,7 +16,7 @@
 
 两站读取固定 COS 桶的 `xingmang/latest.json`（docs-sub 另读 `xingmang/api/latest.json`，见下一节）、`chatgpt/latest.json` 和 `xingmang/offline/claude/latest.json`。Claude 安装包固定存放于 `xingmang/offline/claude/<platform-id>/sha256-<digest>/<fixed-fileName>`，复用已授权的 `xingmang/*` 存储范围；同源入口仍为 `/cos-download-index/claude.json`。索引由管理工具仓库的发布同步和官方包定时同步工作流生成；安装包来自不可变版本目录。用户下载文件直接访问 COS，教程站提供经过校验和公开投影的静态 JSON。星芒管理工具的清单还要过一遍管理工具的撤回名单，被撤回的版本不再提供（见下面「撤回名单与退回上一版」）。
 
-浏览器读取同源 `/cos-download-index/xingmang.json`、`/cos-download-index/chatgpt.json` 与 `/cos-download-index/claude.json`。现有 Pages CI 使用 Node 有界读取这三份公开 COS 清单，执行相同的 schema 校验和公开字段投影，写入两站静态资源。`_routes.json` 的 include 与 exclude 都是这三条精确路径；exclude 优先，索引直接由静态 ASSETS 服务，不经过当前失败的 Worker 出网链路。`_headers` 对索引强制 JSON、no-store 和 nosniff。没有新源主机、上传密钥或用户请求头转发。
+浏览器读取同源 `/cos-download-index/xingmang.json`、`/cos-download-index/chatgpt.json` 与 `/cos-download-index/claude.json`。现有 Pages CI 使用 Node 有界读取这三份公开 COS 清单，执行相同的 schema 校验和公开字段投影，写入两站静态资源。`_routes.json` 的 exclude 是这三条精确路径（include 另有 `/api/*`，见下面「登录后下载」）；exclude 优先，索引直接由静态 ASSETS 服务，不经过 Worker。`_headers` 对索引强制 JSON、no-store 和 nosniff。没有新源主机、上传密钥或用户请求头转发。
 
 页面初始化只读取三份小清单，安装说明与摘要区不再触发请求。索引或安装包还未上传时，不会编造下载地址。页面显示准备状态，并提供重试和本站客服入口。提供哪个系统以实际清单为准，不根据文件名猜测；Codex Mac 完整 ZIP、星芒 DMG 与 Claude Mac Universal 包分别说明，不将 Universal 复制成两份架构包。显示名称使用 Codex 桌面端，内部仍保留 `chatgpt` 产品与官方文件名。
 
@@ -80,7 +80,28 @@ Actions 缓存仅记录曾读取到的公开规范清单，恢复时再次验证
 
 阶段包括 `init`（尚未发起 fetch）、`transport`（fetch 调用失败）、`response`（响应元数据或重定向）、`status`（非预期 HTTP 状态）、`body`（类型、大小、流或 JSON）、`schema`（产品清单校验）和 `internal`。诊断不会返回原始异常、上游 URL、查询参数、请求头、Cookie 或令牌。只有收到合法 HTTP 状态时才提供 100–599 的数字。
 
-入站 `Request.signal` 和自建取消控制器保持原实现。浏览器请求保留 `credentials: omit`；Worker 上游请求仅使用固定 URL 和构造的 Accept/no-cache 头，不携带浏览器专用 credentials 字段，不转发入站 Cookie/Authorization。这一单字段对照用于定位 transport 失败，不代表已经确认某个 Worker API 不兼容。仓库和部署工作流没有设置运行时兼容日期，实际值仍可能来自 Pages dashboard。
+入站 `Request.signal` 和自建取消控制器保持原实现。浏览器请求保留 `credentials: omit`；Worker 上游请求仅使用固定 URL 和构造的 Accept/no-cache 头，不携带浏览器专用 credentials 字段，不转发入站 Cookie/Authorization。当年 Worker「连不上 COS」的原因 2026-12-13 已经查清：`loadCatalogIndex` 给 fetch 传了 `redirect: 'error'`，Workers 不认这个值，fetch 当场抛错，根本没有发出请求（预览部署上实测报 `Invalid redirect value. Use "follow" or "manual"`；同一次实测 `redirect: 'manual'` 读 COS 清单 200）。静态镜像照旧，这份 Function 没改；以后在 Worker 里发请求一律用 `redirect: 'manual'` 再自己判 3xx。仓库和部署工作流没有设置运行时兼容日期，实际值仍可能来自 Pages dashboard。
+
+## 登录后下载与给星芒客户端的临时地址（2026-12-13 起）
+
+yoyo 2026-12-13 定：教程站登录后才能下载，星芒客户端没登录或余额为 $0 不能从桶里下，桶最后改成凭临时地址才能读（锁桶由 yoyo 在腾讯云做，不在本仓）。两边共用的接口约定在项目文件 `存储桶上锁/临时地址服务约定.md`。代码在 `functions/api/`（入口）和 `downloads/` 下的 `gate-handlers.mjs`、`account-check.mjs`、`bucket-sign.mjs`、`download-session.mjs`、`download-gate.mjs`（页面那一侧）。
+
+| 地址 | 给谁 | 做什么 |
+|---|---|---|
+| `POST /api/bucket-ticket` | 星芒客户端 | 带客户端自己的登录凭证，核过「是本站账号且有余额」后，给 1～8 个 `chatgpt/`、`xingmang/offline/` 下的文件各签一个 6 小时的 GET 地址 |
+| `POST /api/download-login` | 教程页 | 用账号和密码（星芒站可带两步验证码）登录，成功后种 2 小时的本站 cookie |
+| `GET /api/download-session` | 教程页 | 读 cookie：登没登录、显示名 |
+| `POST /api/download-logout` | 教程页 | 清 cookie |
+| `GET /api/download-link?key=` | 教程页的下载按钮 | 已登录且这个文件在本站公开清单里，302 到 30 分钟的签名地址；没登录时页面跳回下载区（显示登录框），脚本拿 401 |
+
+- **哪一站**只看请求的主机名：`docs-new.solov.cc` 只认星芒站账号（问 xm.solov.cc），`docs-sub.solov.cc` 只认历史站账号（问 api.solov.cc），预览域名（`*.pages.dev`）一律 404。两站的 cookie 互不通用。
+- **凭证不落地**：客户端的凭证只转给本站账号站问一次，不存、不记；教程页登录拿到的账号站会话当场退出（星芒站每个账号最多 50 个在线会话），浏览器只拿到本站签的 cookie（站点、账号 id、显示名、到期时间，HMAC-SHA256）。**不调 `/api/user/token`**，那会作废客户在星芒里的登录。
+- **余额**跟客户端首页 `homeWalletEmpty` 同一个判断：钱包大于 0，或者有一份生效中、没到期、还有剩余（或不限额）的订阅；星芒站扣费偏好是「只用余额」时订阅不算。订阅读不到当没有。
+- **签名**是腾讯云 COS 请求签名 v5（`q-sign-algorithm=sha1`），只签 `host` 头、不签查询参数，所以断点续传用同一个地址；`gate-functions.test.mjs` 里有一组跟腾讯云官方 `cos-nodejs-sdk-v5` 3.0.0 算出来逐字对上的结果。签名用的子账号只给 GetObject/HeadObject。
+- **教程页能签的文件**只看本站自己的公开清单（静态资源里的三份 `cos-download-index/*.json`），再按前缀拦一遍：docs-new 是 `xingmang/releases/`、`chatgpt/`、`xingmang/offline/claude/`；docs-sub 是 `xingmang/api/releases/`、`chatgpt/`、`xingmang/offline/claude/`，历史站那套第一次发布之前清单还挂着 0.2.27 以前的星芒站包，所以也认 `xingmang/releases/`（清单里没有的照样拒）。
+- **要的 Secret**（每个 Pages 项目各一份，Production 环境）：`COS_SIGNER_SECRET_ID`、`COS_SIGNER_SECRET_KEY`、`DOWNLOAD_SESSION_SECRET`（至少 32 个字符，两站不同）。缺哪个，相关地址回 503 `account-unavailable`，客户端在过渡期照旧走公开地址。
+- **出口地址（推测有影响）**：2026-12-13 在预览部署上实测，Pages Functions 访问 xm.solov.cc、api.solov.cc 都通（经 Cloudflare，`/api/status` 200、`/api/user/self` 不带凭证 401），但 Cloudflare 看到的来源地址是所有 Worker 共用的 `2a06:98c0:3600::103`。账号站按来源地址限流的话，教程站的全部登录共用一份额度（星芒站登录类接口默认 20 分钟 20 次，一次登录加退出占 2 次），超了页面显示「登录过于频繁，请稍后再试」。
+- 页面上的字（标题、说明、输入框、按钮、报错）以 yoyo 2026-12-13 回「教程登录字」的那一版为准；只有一站要说的话在各站 `site.json` 的 `download_login`（说明、账号输入框名称、注册链接，docs-sub 没有注册链接）。
 
 ## 验证
 
