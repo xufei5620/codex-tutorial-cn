@@ -60,6 +60,10 @@ function fixture() {
       key_word: id === 'sub2api' ? 'API 密钥' : '令牌',
       contact: { wecom_url: `https://example.invalid/support/${id}`, qr_mode: 'auto' },
       manager_account_notice: { title: 'Notice ' + id, lead: 'Lead ' + id, detail: 'Detail ' + id },
+      download_login:
+        id === 'sub2api'
+          ? { notice: 'Login ' + id, identifier_label: 'Email' }
+          : { notice: 'Login ' + id, identifier_label: 'Name', register_url: origin + '/register' },
       download_page_url: '/guide/manager#download-installers',
       download_indexes: {
         manager: '/cos-download-index/xingmang.json',
@@ -130,7 +134,7 @@ test('same-site template and native headers build', () => {
   const paths = ['/cos-download-index/xingmang.json', '/cos-download-index/chatgpt.json', '/cos-download-index/claude.json']
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.sites, 'sub2api/.src/public/_routes.json'), 'utf8')), {
     version: 1,
-    include: paths,
+    include: [...paths, '/api/*'],
     exclude: paths
   })
   const headers = fs.readFileSync(path.join(f.sites, 'sub2api/.src/public/_headers'), 'utf8')
@@ -242,6 +246,30 @@ test('each site carries its own manager login notice, and a missing or loose one
   ]) {
     fs.writeFileSync(file, JSON.stringify({ ...s, manager_account_notice: notice }))
     assert.throws(() => generate('sub2api', f.sites), /manager_account_notice/)
+  }
+})
+test('each site carries its own download sign-in wording, and a missing, loose or cross-site one is rejected', () => {
+  const f = fixture()
+  for (const id of ['sub2api', 'newapi']) {
+    generate(id, f.sites)
+    const pub = JSON.parse(fs.readFileSync(path.join(f.sites, id + '/.src/site.generated.json'), 'utf8'))
+    assert.equal(pub.download_login.notice, 'Login ' + id)
+    assert.equal(Object.hasOwn(pub.download_login, 'register_url'), id === 'newapi')
+  }
+  const file = path.join(f.sites, 'sub2api/site.json'),
+    s = JSON.parse(fs.readFileSync(file))
+  for (const login of [
+    undefined,
+    [],
+    { identifier_label: 'Email' },
+    { notice: ' ', identifier_label: 'Email' },
+    { notice: 'x', identifier_label: 'x'.repeat(21) },
+    { notice: 'x', identifier_label: 'Email', extra: 'x' },
+    { notice: 'x', identifier_label: 'Email', register_url: 'http://api.solov.cc/register' },
+    { notice: 'x', identifier_label: 'Email', register_url: 'https://xm.solov.cc/register' }
+  ]) {
+    fs.writeFileSync(file, JSON.stringify({ ...s, download_login: login }))
+    assert.throws(() => generate('sub2api', f.sites), /download_login/)
   }
 })
 test('generated public data does not expose unrelated operator config', () => {

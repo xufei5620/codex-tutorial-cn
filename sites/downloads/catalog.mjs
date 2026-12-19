@@ -720,6 +720,17 @@ export async function fetchCatalog(product, options = {}) {
     : validateIndex(product, value, { site: options.site }).filter((item) => offersSystem(product, item.platform, options.site))
 }
 
+// Bucket objects (installers and licence files) that this site's page offers
+// from a published index: the download-link function signs only these.
+export function offeredObjectKeys(product, value, { site } = {}) {
+  const keys = new Set()
+  for (const item of validateIndex(product, value, { site }).filter((entry) => offersSystem(product, entry.platform, site))) {
+    keys.add(item.key)
+    if (item.licenseKey) keys.add(item.licenseKey)
+  }
+  return keys
+}
+
 // Keep account-independent index responses small and remove source internals
 // and updater-only artifacts before they are exposed by the public function.
 // options names the site the index is published on, or the source it was read

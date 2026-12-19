@@ -28,7 +28,7 @@ sites/
 ├── build/            生成脚本：把以上内容组装成 <站点>/.src/
 ├── studio/           课程内容（content/）、截图记录（screenshots/）与本地截图工具
 ├── downloads/        安装包下载索引（见 downloads/README.md）
-├── functions/        Cloudflare Pages Functions（下载索引同源转发）
+├── functions/        Cloudflare Pages Functions（登录后下载、给星芒客户端的临时地址，见 downloads/README.md）
 ├── tools/            构建检查与对比工具
 └── homepage-routes.json  首页已经发出去的教程链接，构建检查保证它们一直有效
 ```

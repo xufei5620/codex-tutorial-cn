@@ -39,6 +39,23 @@ export function validateManagerNotice(notice) {
   return notice
 }
 
+// The sign-in box on the download area is per site too: which account it takes,
+// what the account field is called and (星芒站 only) where to register.
+const LOGIN_KEYS = ['notice', 'identifier_label', 'register_url']
+export function validateDownloadLogin(login, id) {
+  if (!login || typeof login !== 'object' || Array.isArray(login)) throw Error('site.json 缺少 download_login')
+  if (Object.keys(login).some((key) => !LOGIN_KEYS.includes(key))) throw Error('download_login 只能包含 ' + LOGIN_KEYS.join('、'))
+  if (typeof login.notice !== 'string' || !login.notice.trim() || login.notice.length > 100)
+    throw Error('download_login.notice 必须是 1–100 字的文字')
+  if (typeof login.identifier_label !== 'string' || !login.identifier_label.trim() || login.identifier_label.length > 20)
+    throw Error('download_login.identifier_label 必须是 1–20 字的文字')
+  if (login.register_url !== undefined) {
+    https(login.register_url, 'download_login.register_url')
+    if (new URL(login.register_url).hostname === FOREIGN[id].host) throw Error('Cross-site URL: download_login.register_url')
+  }
+  return login
+}
+
 // Every site must keep a reachable customer-service contact of its own.
 function validateContact(contact, siteDirectory) {
   if (!contact || typeof contact !== 'object') throw Error('site.json 缺少 contact')
@@ -70,6 +87,7 @@ export function loadSite(id, siteDirectory) {
     if (typeof site[key] !== 'string' || !site[key].trim()) throw Error('site.json 缺少 ' + key)
   validateContact(site.contact, siteDirectory)
   validateManagerNotice(site.manager_account_notice)
+  validateDownloadLogin(site.download_login, id)
   validateDownloadConfiguration(site)
   for (const item of Object.values(site.downloads || {})) {
     if (item.url) https(item.url, 'Download URL')
@@ -124,6 +142,7 @@ export function publicSite(site, vars, contact) {
     openclaw_base_url: vars.OPENCLAW_BASE_URL,
     contact,
     manager_account_notice: site.manager_account_notice,
+    download_login: site.download_login,
     downloads: site.downloads || {},
     download_page_url: site.download_page_url,
     download_indexes: site.download_indexes
@@ -153,6 +172,15 @@ export function pagesHeaders(site) {
   )
 }
 
+// /api/* runs the download sign-in and bucket-ticket Functions; the three index
+// routes stay static (exclude wins over include).
+export const FUNCTION_ROUTES = Object.freeze(['/api/*'])
 export function pagesRoutes() {
-  return JSON.stringify({ version: 1, include: Object.values(INDEX_ROUTES), exclude: Object.values(INDEX_ROUTES) }, null, 2) + '\n'
+  return (
+    JSON.stringify(
+      { version: 1, include: [...Object.values(INDEX_ROUTES), ...FUNCTION_ROUTES], exclude: Object.values(INDEX_ROUTES) },
+      null,
+      2
+    ) + '\n'
+  )
 }
